@@ -2,6 +2,9 @@ services:
   bedroom-agent:
     container_name: bedroom-agent
     build: .
+    labels:
+      - 'wud.watch=false'
+      - 'updater.policy=never'
     env_file:
       - .env
     restart: unless-stopped

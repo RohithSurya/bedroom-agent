@@ -1,6 +1,9 @@
 services:
   faster-whisper:
     image: lscr.io/linuxserver/faster-whisper:v3.1.0-ls127   # pinned (see ~/updater)
+    labels:
+      - 'wud.tag.include=^v\d+\.\d+\.\d+-ls\d+$$'
+      - 'updater.policy=auto'
     container_name: faster-whisper
     network_mode: host
     environment:
@@ -21,6 +24,9 @@ services:
 
   wyoming-piper:
     image: rhasspy/wyoming-piper:2.2.2          # pinned. NOTE: 2.5.2 is current -- upgrade deliberately
+    labels:
+      - 'wud.tag.include=^\d+\.\d+\.\d+$$'
+      - 'updater.policy=auto'
     container_name: wyoming-piper
     network_mode: host
     volumes:
