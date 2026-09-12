@@ -114,7 +114,7 @@ cd infra/home-automation && docker compose up -d
 ```
 
 Three services:
-- **homeassistant** — HA instance (port 8123, host network, privileged); REST command endpoints for agent at 10.0.0.179:9000
+- **homeassistant** — HA instance (port 8123, host network, privileged); REST command endpoints for agent at <jetson-ip>:9000
 - **mosquitto** — MQTT broker (port 1883 MQTT, 9001 WebSocket); anonymous access; persistence enabled
 - **zigbee2mqtt** — Zigbee-to-MQTT bridge via ZBT-2 USB dongle; depends on mosquitto
 

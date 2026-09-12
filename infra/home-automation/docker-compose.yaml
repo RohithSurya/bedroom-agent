@@ -1,7 +1,7 @@
 services:
   homeassistant:
     container_name: homeassistant
-    image: "ghcr.io/home-assistant/home-assistant:stable"
+    image: "ghcr.io/home-assistant/home-assistant:2026.8.1"   # pinned (see ~/updater)
     volumes:
       - ./ha_config:/config
       - /etc/localtime:/etc/localtime:ro
@@ -14,7 +14,10 @@ services:
 
   mosquitto:
     container_name: mosquitto
-    image: eclipse-mosquitto:2
+    # Digest-pinned, not tag-pinned: mosquitto publishes no non-alpine 2.1.2 tag, so ":2"
+    # is the finest version tag available and it floats across minors (2.0 -> 2.1 -> ...).
+    # This freezes the exact build that was running. See ~/updater/CLAUDE.md.
+    image: eclipse-mosquitto:2@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
     restart: unless-stopped
     privileged: true
     network_mode: host
@@ -25,7 +28,7 @@ services:
 
   zigbee2mqtt:
     container_name: zigbee2mqtt
-    image: koenkk/zigbee2mqtt:latest
+    image: koenkk/zigbee2mqtt:2.8.0              # pinned; 2.x has shipped breaking config migrations
     restart: unless-stopped
     network_mode: host
     privileged: true
