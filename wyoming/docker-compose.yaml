@@ -1,6 +1,6 @@
 services:
   faster-whisper:
-    image: lscr.io/linuxserver/faster-whisper:v3.1.0-ls127   # pinned (see ~/updater)
+    image: lscr.io/linuxserver/faster-whisper:v3.8.0-ls4   # pinned (see ~/updater)
     labels:
       - 'wud.tag.include=^v\d+\.\d+\.\d+-ls\d+$$'
       - 'updater.policy=auto'
