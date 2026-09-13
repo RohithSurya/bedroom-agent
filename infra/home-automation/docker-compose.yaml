@@ -1,7 +1,7 @@
 services:
   homeassistant:
     container_name: homeassistant
-    image: "ghcr.io/home-assistant/home-assistant:2026.8.1"   # pinned (see ~/updater)
+    image: "ghcr.io/home-assistant/home-assistant:2026.9.2"   # pinned (see ~/updater)
     labels:
       - 'wud.tag.include=^\d+\.\d+\.\d+$$'
       - 'updater.policy=approve'
@@ -35,7 +35,7 @@ services:
 
   zigbee2mqtt:
     container_name: zigbee2mqtt
-    image: koenkk/zigbee2mqtt:2.8.0              # pinned; 2.x has shipped breaking config migrations
+    image: koenkk/zigbee2mqtt:2.14.1              # pinned; 2.x has shipped breaking config migrations
     labels:
       - 'wud.tag.include=^\d+\.\d+\.\d+$$'
       - 'updater.policy=auto'
