@@ -38,8 +38,9 @@ services:
     image: koenkk/zigbee2mqtt:2.14.1              # pinned; 2.x has shipped breaking config migrations
     labels:
       - 'wud.tag.include=^\d+\.\d+\.\d+$$'
-      - 'updater.policy=auto'
-      - 'updater.max-bump=patch'
+      # approve, not auto: it owns the Zigbee coordinator, so a bad release means the
+      # lights stop responding with no other control path. Worth a tap every time.
+      - 'updater.policy=approve'
     restart: unless-stopped
     network_mode: host
     privileged: true
