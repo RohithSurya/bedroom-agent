@@ -71,6 +71,41 @@ class Settings(BaseSettings):
     VISION_PROMPT_PROFILE: str = "general"  # "general", "focus", "sleep"
     VISION_MAX_OUTPUT_TOKENS: int = 160
 
+    # --- Presence-driven network control ---------------------------------
+    # Design + rollout: docs/bedroom-network-cutoff-plan.md
+    # Master switch. Off until the Flint 2 is racked and verified by hand.
+    NETWORK_CONTROL_ENABLED: bool = False
+    # Presence held continuously this long -> belief "presence_sustained".
+    # Everything network-related keys off that, never off raw presence, so a
+    # quick trip into the room never cuts anything.
+    PRESENCE_DWELL_S: int = 300
+
+    # OpenWrt router running infra/openwrt/netblock
+    OPENWRT_HOST: str = ""
+    OPENWRT_USER: str = "root"
+    OPENWRT_SSH_KEY: str = ""
+    OPENWRT_SSH_TIMEOUT_S: float = 8.0
+    # uci rule name for the work laptop: full WAN cut on sustained presence,
+    # any hour. Firewall only -- this device is corporate-managed and is
+    # deliberately excluded from DNS interception.
+    WORK_LAPTOP_RULE: str = "block_laptop"
+
+    # AdGuard Home: per-client blocked services for the personal devices.
+    ADGUARD_BASE_URL: str = ""
+    ADGUARD_USERNAME: str = ""
+    ADGUARD_PASSWORD: str = ""
+    ADGUARD_TIMEOUT_S: float = 8.0
+    # Comma-separated AdGuard client names (phone, tablet, e-reader).
+    SOCIAL_BLOCK_CLIENTS: str = ""
+    # Comma-separated AdGuard service ids, checked against
+    # GET /control/blocked_services/all on AdGuard 0.107.79.
+    SOCIAL_BLOCK_SERVICES: str = (
+        "youtube,instagram,tiktok,facebook,twitter,reddit,snapchat,twitch"
+    )
+    # Social media goes away after this, and only while presence_sustained.
+    SOCIAL_BLOCK_START: str = "23:00"
+    SOCIAL_BLOCK_END: str = "07:00"
+
     # Quiet hours (optional but nice)
     QUIET_HOURS_START: str = "00:00"  # HH:MM
     QUIET_HOURS_END: str = "00:00"  # HH:MM
