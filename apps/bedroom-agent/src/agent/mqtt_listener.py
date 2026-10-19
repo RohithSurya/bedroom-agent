@@ -108,8 +108,14 @@ class Z2MMqttListener:
     on_enter: Callable[[dict[str, Any]], None]
     on_vacant: Callable[[dict[str, Any]], None]
 
+    # Presence held continuously for dwell_s -> on_dwell. Distinct from
+    # on_enter: that one is a doorway event, this one means "settled in".
+    dwell_s: int = 300
+    on_dwell: Callable[[dict[str, Any]], None] | None = None
+
     _client: mqtt.Client | None = None
     _vacancy_timer: threading.Timer | None = field(default=None, init=False, repr=False)
+    _dwell_timer: threading.Timer | None = field(default=None, init=False, repr=False)
     _timer_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -139,6 +145,7 @@ class Z2MMqttListener:
 
     def stop(self) -> None:
         self._cancel_vacancy_timer()
+        self._cancel_dwell_timer()
         if not self._client:
             return
         try:
@@ -218,6 +225,7 @@ class Z2MMqttListener:
 
             if presence:
                 self._cancel_vacancy_timer()
+                self._schedule_dwell_timer(now)
             else:
                 self._schedule_vacancy_timer(now)
 
@@ -262,6 +270,7 @@ class Z2MMqttListener:
 
     def _schedule_vacancy_timer(self, now_ts: float) -> None:
         if self.vacancy_off_delay_s <= 0:
+            self._clear_sustained()
             self.kv.append_event("vacancy_detected", {"delay_s": 0})
             self.on_vacant({"delay_s": 0, "presence_false_ts": now_ts})
             return
@@ -287,6 +296,71 @@ class Z2MMqttListener:
             timer.cancel()
             self.kv.append_event("vacancy_timer_cancelled", {})
 
+    def _schedule_dwell_timer(self, now_ts: float) -> None:
+        """Arm the sustained-presence timer while presence is true.
+
+        Idempotent on purpose. The FP1E republishes presence=true on a
+        heartbeat, so restarting the timer per message would push the deadline
+        out forever and it would never fire.
+        """
+        if self.on_dwell is None or self.dwell_s <= 0:
+            return
+        if bool(self.kv.get("belief", "presence_sustained", False)):
+            return
+
+        with self._timer_lock:
+            if self._dwell_timer is not None:
+                return
+
+            timer = threading.Timer(self.dwell_s, self._handle_dwell_timeout)
+            timer.daemon = True
+            self._dwell_timer = timer
+            timer.start()
+
+        self.kv.set("belief", "presence_true_since_ts", now_ts)
+        self.kv.append_event("dwell_timer_started", {"dwell_s": self.dwell_s})
+
+    def _cancel_dwell_timer(self) -> None:
+        with self._timer_lock:
+            timer = self._dwell_timer
+            self._dwell_timer = None
+
+        if timer is not None:
+            timer.cancel()
+            self.kv.append_event("dwell_timer_cancelled", {})
+
+    def _clear_sustained(self) -> None:
+        """Drop the sustained flag once the room is confirmed empty.
+
+        Deliberately not called on a bare presence=false: mmWave drops out for
+        a few seconds at a time, and re-arming the 5 minute clock on every
+        blip would mean it never fires while someone is lying still.
+        """
+        self._cancel_dwell_timer()
+        if bool(self.kv.get("belief", "presence_sustained", False)):
+            self.kv.set("belief", "presence_sustained", False)
+            self.kv.append_event("presence_sustained_cleared", {})
+
+    def _handle_dwell_timeout(self) -> None:
+        with self._timer_lock:
+            self._dwell_timer = None
+
+        # Same guard the vacancy timer uses: the room may have emptied between
+        # arming and firing.
+        if not bool(self.kv.get("belief", "presence", False)):
+            self.kv.append_event("dwell_timer_ignored_presence_gone", {})
+            return
+
+        since = float(self.kv.get("belief", "presence_true_since_ts", 0.0) or 0.0)
+        self.kv.set("belief", "presence_sustained", True)
+        self.kv.append_event(
+            "presence_sustained",
+            {"dwell_s": self.dwell_s, "presence_true_since_ts": since},
+        )
+
+        if self.on_dwell is not None:
+            self.on_dwell({"dwell_s": self.dwell_s, "presence_true_since_ts": since})
+
     def _handle_vacancy_timeout(self) -> None:
         with self._timer_lock:
             self._vacancy_timer = None
@@ -294,6 +368,8 @@ class Z2MMqttListener:
         if bool(self.kv.get("belief", "presence", False)):
             self.kv.append_event("vacancy_timer_ignored_presence_returned", {})
             return
+
+        self._clear_sustained()
 
         last_presence_false_ts = float(self.kv.get("belief", "last_presence_false_ts", 0.0) or 0.0)
         self.kv.append_event(
