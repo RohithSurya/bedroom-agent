@@ -51,3 +51,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 apps/bedroom-agent/data/
+
+# Matter fabric state: node keys, operational certificates. Never commit.
+infra/home-automation/matter-server/data/
