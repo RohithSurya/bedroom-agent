@@ -1,0 +1,99 @@
+#!/bin/sh
+# jellyfin-curfew -- no Jellyfin for devices inside the home between 01:00 and
+# 07:00. People streaming from outside (friends, phone on cellular, Tailscale)
+# are not affected.
+#
+# Usage: jellyfin-curfew on|off|status|sync
+#   sync   apply whatever the clock says (run at boot so a reboot at 02:00
+#          does not silently lift the curfew)
+#
+# Two layers, because home devices reach Jellyfin two ways:
+#   1. Directly at <jetson-ip>:8096. Same subnet, so this traffic is bridged and
+#      never touches fw4 -- it is filtered in a bridge-family nft table instead.
+#      The rule REJECTs with a TCP reset, so a stream already playing dies.
+#   2. Via jellyfin.<home-domain> (hairpin through the router). An
+#      AdGuard custom rule stops resolving the name for every home client. A
+#      hairpinned stream that is already running survives until the app
+#      reconnects.
+#
+# Limitation: wired-to-wired traffic between two switch ports is forwarded in
+# hardware and never reaches nftables, so a wired Jellyfin client is not
+# blocked. Wi-Fi clients are.
+#
+# Needs kmod-nft-bridge. Scheduled from /etc/crontabs/root; `sync` from rc.local.
+
+# Addresses and devices of this home; see private.env.example.
+PRIVATE_ENV=${PRIVATE_ENV:-/etc/homelab-private.env}
+[ -r "$PRIVATE_ENV" ] || { echo "missing $PRIVATE_ENV" >&2; exit 1; }
+. "$PRIVATE_ENV"
+: "${JETSON_MAC:?}" "${HOME_DOMAIN:?}"
+
+set -u
+
+JETSON_MAC="$JETSON_MAC"
+PORT=8096
+HOSTNAME="jellyfin.$HOME_DOMAIN"
+START_H=1
+END_H=7
+TABLE=jellyfin_curfew
+AGH_CONF=/etc/adguardhome/adguardhome.yaml
+RULE="  - '||$HOSTNAME^'"
+
+is_on() { nft list table bridge "$TABLE" >/dev/null 2>&1; }
+
+# AdGuard reads custom rules only at start and rewrites its config on exit,
+# so the file is edited while it is stopped (a few seconds of no DNS).
+dns_set() {
+	/etc/init.d/adguardhome stop >/dev/null 2>&1
+	awk -v want="$1" -v rule="$RULE" '
+		{ line[NR] = $0 }
+		END {
+			for (i = 1; i <= NR; i++) {
+				if (line[i] == rule) continue
+				if (line[i] ~ /^user_rules:/) {
+					has = 0
+					for (j = i + 1; j <= NR && line[j] ~ /^  - /; j++)
+						if (line[j] != rule) has = 1
+					if (want == "on") { print "user_rules:"; print rule }
+					else if (has) print "user_rules:"
+					else print "user_rules: []"
+					continue
+				}
+				print line[i]
+			}
+		}' "$AGH_CONF" > "$AGH_CONF.tmp" && mv "$AGH_CONF.tmp" "$AGH_CONF"
+	chown adguardhome:adguardhome "$AGH_CONF" 2>/dev/null || true
+	/etc/init.d/adguardhome start >/dev/null 2>&1
+}
+
+on() {
+	# prerouting, not forward: the kernel only allows bridge REJECT here.
+	is_on || nft -f - <<EOF
+table bridge $TABLE {
+	chain prerouting {
+		type filter hook prerouting priority 0; policy accept;
+		ether daddr $JETSON_MAC ether type ip tcp dport $PORT counter reject with tcp reset
+		ether daddr $JETSON_MAC ether type ip6 tcp dport $PORT counter reject with tcp reset
+	}
+}
+EOF
+	dns_set on
+	logger -t jellyfin-curfew "on"
+}
+
+off() {
+	is_on && nft delete table bridge "$TABLE"
+	dns_set off
+	logger -t jellyfin-curfew "off"
+}
+
+case "${1:-}" in
+on) on; echo on ;;
+off) off; echo off ;;
+status) is_on && echo on || echo off ;;
+sync)
+	h=$(date +%H); h=${h#0}
+	if [ "$h" -ge "$START_H" ] && [ "$h" -lt "$END_H" ]; then on; echo on; else off; echo off; fi
+	;;
+*) echo "usage: jellyfin-curfew on|off|status|sync" >&2; exit 2 ;;
+esac

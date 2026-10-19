@@ -1,0 +1,62 @@
+# Append to /etc/config/firewall on the router, then: /etc/init.d/firewall reload
+#
+# NAMED sections ('block_phone') matter -- they make the rule addressable as
+# firewall.block_phone.* from uci, and mean a firewall reload re-applies the
+# rule instead of losing it.
+#
+# target REJECT (not DROP): REJECT sends ICMP unreachable so apps show "no
+# internet" immediately. DROP leaves them spinning on 30s timeouts.
+#
+# REQUIRES fw4/nftables -- i.e. OpenWrt 22.03+. Check with `fw4 -v`.
+# GL.iNet's default stock firmware (4.8.x) is based on OpenWrt 21.02, which
+# still uses fw3/iptables: the rule below loads, but the family behaviour and
+# the dnsmasq nftset= syntax differ. Flash vanilla OpenWrt or GL's 24.10-based
+# build before relying on this.
+#
+# No 'option family': under fw4 the rule applies to BOTH IPv4 and IPv6. Comcast
+# hands out IPv6, so a v4-only rule would leave a wide-open path.
+#
+# 'option proto all' is required. fw4 defaults to tcp+udp only, which would let
+# an IPsec (ESP) corporate VPN straight through the cut.
+
+config rule 'block_laptop'
+	option name 'Bedroom presence cutoff - work laptop'
+	option src 'lan'
+	option dest 'wan'
+	option proto 'all'
+	list src_mac '<example-laptop-mac>'
+	option target 'REJECT'
+	option enabled '0'
+
+# Add one section per device you want independently controllable.
+# config rule 'block_tv'
+# 	option name 'Bedroom presence cutoff - tv'
+# 	option src 'lan'
+# 	option dest 'wan'
+# 	option proto 'all'
+# 	list src_mac '<example-tv-mac>'
+# 	option target 'REJECT'
+# 	option enabled '0'
+
+# --- Management access while the Flint 2 sits behind the XB (Phase 1-3) ------
+# The Jetson is on the XB's LAN, i.e. the router's WAN side. Open only what the
+# agent needs, only from the Jetson. Delete both once the Jetson moves onto the
+# Flint 2's own LAN at Phase 4.
+
+config rule 'jetson_ssh'
+	option name 'Allow-SSH-from-Jetson'
+	option src 'wan'
+	option src_ip '<jetson-ip>'
+	option family 'ipv4'
+	option proto 'tcp'
+	option dest_port '22'
+	option target 'ACCEPT'
+
+config rule 'jetson_adguard'
+	option name 'Allow-AdGuard-API-from-Jetson'
+	option src 'wan'
+	option src_ip '<jetson-ip>'
+	option family 'ipv4'
+	option proto 'tcp'
+	option dest_port '3000'
+	option target 'ACCEPT'

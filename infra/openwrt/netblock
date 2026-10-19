@@ -1,0 +1,65 @@
+#!/bin/sh
+# netblock -- toggle a named OpenWrt firewall rule and drop live connections.
+#
+# Usage: netblock <rule-name> on|off|status
+#
+# The rule lives in /etc/config/firewall as a NAMED section, so a firewall
+# reload re-applies it rather than wiping it (the failure mode ad-hoc iptables
+# rules have on stock vendor firmware).
+#
+# Enabling the rule is not enough on its own: conntrack keeps established flows
+# alive, so a video already playing would keep playing. We flush the device's
+# tracked connections so the cut is immediate.
+
+set -u
+
+RULE="${1:-}"
+ACTION="${2:-}"
+
+usage() {
+	echo "usage: netblock <rule-name> on|off|status" >&2
+	exit 2
+}
+
+[ -n "$RULE" ] && [ -n "$ACTION" ] || usage
+
+uci -q get "firewall.$RULE" >/dev/null || {
+	echo "no such firewall rule: $RULE" >&2
+	exit 1
+}
+
+# Every address currently associated with the rule's MACs, v4 and v6.
+# v6 comes from the neighbour table because privacy extensions rotate it and
+# it never appears in dhcp.leases.
+device_ips() {
+	for mac in $(uci -q get "firewall.$RULE.src_mac"); do
+		awk -v m="$mac" 'tolower($2) == tolower(m) { print $3 }' /tmp/dhcp.leases
+		ip -6 neigh 2>/dev/null | awk -v m="$mac" 'tolower($5) == tolower(m) { print $1 }'
+	done
+}
+
+case "$ACTION" in
+status)
+	[ "$(uci -q get "firewall.$RULE.enabled")" = "1" ] && echo on || echo off
+	exit 0
+	;;
+on)  VAL=1 ;;
+off) VAL=0 ;;
+*)   usage ;;
+esac
+
+uci set "firewall.$RULE.enabled=$VAL"
+uci commit firewall
+/etc/init.d/firewall reload >/dev/null 2>&1
+
+# Only flush when blocking. Unblocking needs no help -- new flows just work.
+if [ "$VAL" = 1 ]; then
+	for addr in $(device_ips); do
+		case "$addr" in
+		*:*) conntrack -D -f ipv6 -s "$addr" >/dev/null 2>&1 ;;
+		*)   conntrack -D -s "$addr" >/dev/null 2>&1 ;;
+		esac
+	done
+fi
+
+echo "$ACTION"
