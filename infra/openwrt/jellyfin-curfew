@@ -8,8 +8,11 @@
 #          does not silently lift the curfew)
 #
 # Two layers, because home devices reach Jellyfin two ways:
-#   1. Directly at <jetson-ip>:8096. Same subnet, so this traffic is bridged and
+#   1. Directly at host:8096. Same subnet, so this traffic is bridged and
 #      never touches fw4 -- it is filtered in a bridge-family nft table instead.
+#      Jellyfin runs on the HP (<hp-ip> wired, <hp-wifi-ip> Wi-Fi) since
+#      2026-10-20; the Jetson (<jetson-ip>) still passes old clients through on
+#      :8096. All three MACs are blocked.
 #      The rule REJECTs with a TCP reset, so a stream already playing dies.
 #   2. Via jellyfin.<home-domain> (hairpin through the router). An
 #      AdGuard custom rule stops resolving the name for every home client. A
@@ -26,11 +29,12 @@
 PRIVATE_ENV=${PRIVATE_ENV:-/etc/homelab-private.env}
 [ -r "$PRIVATE_ENV" ] || { echo "missing $PRIVATE_ENV" >&2; exit 1; }
 . "$PRIVATE_ENV"
-: "${JETSON_MAC:?}" "${HOME_DOMAIN:?}"
+: "${JETSON_MAC:?}" "${HP_MAC:?}" "${HP_WIFI_MAC:?}" "${HOME_DOMAIN:?}"
 
 set -u
 
-JETSON_MAC="$JETSON_MAC"
+# Jetson (pass-through) + HP wired + HP Wi-Fi: every NIC a home client can reach Jellyfin on.
+JELLYFIN_MACS="$JETSON_MAC $HP_MAC $HP_WIFI_MAC"
 PORT=8096
 HOSTNAME="jellyfin.$HOME_DOMAIN"
 START_H=1
@@ -68,15 +72,21 @@ dns_set() {
 
 on() {
 	# prerouting, not forward: the kernel only allows bridge REJECT here.
-	is_on || nft -f - <<EOF
+	if ! is_on; then
+		rules=""
+		for mac in $JELLYFIN_MACS; do
+			rules="$rules
+		ether daddr $mac ether type ip tcp dport $PORT counter reject with tcp reset
+		ether daddr $mac ether type ip6 tcp dport $PORT counter reject with tcp reset"
+		done
+		nft -f - <<EOF
 table bridge $TABLE {
 	chain prerouting {
-		type filter hook prerouting priority 0; policy accept;
-		ether daddr $JETSON_MAC ether type ip tcp dport $PORT counter reject with tcp reset
-		ether daddr $JETSON_MAC ether type ip6 tcp dport $PORT counter reject with tcp reset
+		type filter hook prerouting priority 0; policy accept;$rules
 	}
 }
 EOF
+	fi
 	dns_set on
 	logger -t jellyfin-curfew "on"
 }
