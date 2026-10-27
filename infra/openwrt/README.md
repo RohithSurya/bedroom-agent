@@ -25,6 +25,15 @@ GL.iNet Flint 2 on vanilla OpenWrt 25.12.5, hostname `flint2`. Since
   `/etc/sysupgrade.conf` so the scripts themselves survive.
 - After a cutover-style IPv6 prefix change, restart `matter-server`; it keeps
   retrying stale device addresses otherwise.
+- Remote syslog (since 2026-10-27): every router log line also goes to the
+  HP's central Loki (`system.@system[0].log_ip=<hp-ip>`, `log_port=1514`,
+  `log_proto=tcp`; logread keeps a TCP connection open). Read it in Grafana
+  (`http://<hp-ip>:3020`) as `{host="router"}`, e.g. `{host="router",
+  ident="dropbear"}`. Receiver: homelab `stacks/logging/alloy/syslog.alloy`.
+  Undo: `uci delete system.@system[0].log_ip; uci delete
+  system.@system[0].log_port; uci delete system.@system[0].log_proto; uci
+  commit system; /etc/init.d/log restart`. AdGuard's DNS query log is not
+  syslog and is deliberately not shipped.
 
 ## Firmware requirement
 
