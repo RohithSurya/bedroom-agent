@@ -54,3 +54,6 @@ apps/bedroom-agent/data/
 
 # Matter fabric state: node keys, operational certificates. Never commit.
 infra/home-automation/matter-server/data/
+
+# Camera snapshots are personal: never commit them
+apps/bedroom-agent/data/*.jpg
