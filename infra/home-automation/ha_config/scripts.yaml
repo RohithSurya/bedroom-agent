@@ -1,3 +1,11 @@
+all_lights_off:
+  alias: All Lights Off
+  icon: mdi:lightbulb-group-off
+  mode: single
+  sequence:
+  - action: light.turn_off
+    target:
+      entity_id: all
 agent_fan_on_request:
   alias: Agent Fan On Request
   mode: single
@@ -63,42 +71,32 @@ agent_chat_request:
   - action: rest_command.bedroom_agent_chat
     continue_on_error: true
     data:
-      text: "{{ text }}"
+      text: '{{ text }}'
       state:
-        guest_mode: "{{ is_state('input_boolean.guest_mode', 'on') }}"
+        guest_mode: '{{ is_state(''input_boolean.guest_mode'', ''on'') }}'
     response_variable: resp
   - variables:
-      has_resp: "{{ resp is defined and resp is not none }}"
-      body: >-
-        {% if has_resp and resp.content is mapping %}
-          {{ resp.content }}
-        {% elif has_resp and resp.content %}
-          {{ resp.content | from_json }}
-        {% else %}
-          {{ dict() }}
-        {% endif %}
-      decision: >-
-        {% if 'policy' in body and body['policy'] is mapping and 'decision' in body['policy'] %}
-          {{ body['policy']['decision'] | lower }}
-        {% elif 'decision' in body and body['decision'] is mapping and 'decision' in body['decision'] %}
-          {{ body['decision']['decision'] | lower }}
-        {% else %}
-          {{ '' }}
-        {% endif %}
-      reason: >-
-        {% if 'policy' in body and body['policy'] is mapping and 'reason' in body['policy'] %}
-          {{ body['policy']['reason'] }}
-        {% elif 'decision' in body and body['decision'] is mapping and 'reason' in body['decision'] %}
-          {{ body['decision']['reason'] }}
-        {% else %}
-          {{ '' }}
-        {% endif %}
+      has_resp: '{{ resp is defined and resp is not none }}'
+      body: "{% if has_resp and resp.content is mapping %}\n  {{ resp.content }}\n{%
+        elif has_resp and resp.content %}\n  {{ resp.content | from_json }}\n{% else
+        %}\n  {{ dict() }}\n{% endif %}"
+      decision: "{% if 'policy' in body and body['policy'] is mapping and 'decision'
+        in body['policy'] %}\n  {{ body['policy']['decision'] | lower }}\n{% elif
+        'decision' in body and body['decision'] is mapping and 'decision' in body['decision']
+        %}\n  {{ body['decision']['decision'] | lower }}\n{% else %}\n  {{ '' }}\n{%
+        endif %}"
+      reason: "{% if 'policy' in body and body['policy'] is mapping and 'reason' in
+        body['policy'] %}\n  {{ body['policy']['reason'] }}\n{% elif 'decision' in
+        body and body['decision'] is mapping and 'reason' in body['decision'] %}\n
+        \ {{ body['decision']['reason'] }}\n{% else %}\n  {{ '' }}\n{% endif %}"
   - choose:
     - conditions:
       - condition: template
-        value_template: "{{ (not has_resp) or resp.status != 200 or decision == 'deny' }}"
+        value_template: '{{ (not has_resp) or resp.status != 200 or decision == ''deny''
+          }}'
       sequence:
-      - stop: "Bedroom agent chat failed: {{ reason or ('http_' ~ (resp.status if has_resp else 'no_response')) }}"
+      - stop: 'Bedroom agent chat failed: {{ reason or (''http_'' ~ (resp.status if
+          has_resp else ''no_response'')) }}'
         error: true
 bedroom_agent_speak:
   alias: Bedroom Agent Speak
@@ -113,84 +111,361 @@ bedroom_agent_speak:
     resume:
       description: Try to resume previous playback if it was playing
       example: true
-
   variables:
     player: media_player.main_bedroom
-    prev_state: "{{ states(player) }}"
-    was_playing: "{{ prev_state == 'playing' }}"
-    prev_vol: "{{ state_attr(player, 'volume_level') }}"
-    prev_source: "{{ state_attr(player, 'source') }}"
-    vol: "{{ volume_level | default(0.9) }}"
-    words: "{{ message.split() | count }}"
-    est_speech_s: "{{ (words / 2.6) + 1.0 }}"
-    restore_delay_s: "{{ [12, [2.5, est_speech_s] | max] | min | round(0) | int }}"
-
+    prev_state: '{{ states(player) }}'
+    was_playing: '{{ prev_state == ''playing'' }}'
+    prev_vol: '{{ state_attr(player, ''volume_level'') }}'
+    prev_source: '{{ state_attr(player, ''source'') }}'
+    vol: '{{ volume_level | default(0.9) }}'
+    words: '{{ message.split() | count }}'
+    est_speech_s: '{{ (words / 2.6) + 1.0 }}'
+    restore_delay_s: '{{ [12, [2.5, est_speech_s] | max] | min | round(0) | int }}'
   sequence:
-    - condition: state
-      entity_id: input_boolean.agent_speak_confirmations
-      state: "on"
-      
-    # If music is playing, pause first (reduces weird overlap)
-    - choose:
-        - conditions: "{{ was_playing }}"
+  - condition: state
+    entity_id: input_boolean.agent_speak_confirmations
+    state: 'on'
+  - choose:
+    - conditions: '{{ was_playing }}'
+      sequence:
+      - service: media_player.media_pause
+        target:
+          entity_id: '{{ player }}'
+        continue_on_error: true
+      - delay: 00:00:01
+  - service: media_player.volume_set
+    target:
+      entity_id: '{{ player }}'
+    data:
+      volume_level: '{{ vol }}'
+    continue_on_error: true
+  - service: tts.speak
+    target:
+      entity_id: tts.piper
+    data:
+      media_player_entity_id: '{{ player }}'
+      message: '{{ message }}'
+      cache: true
+      options:
+        preferred_format: mp3
+    continue_on_error: true
+  - delay: '{{ restore_delay_s }}'
+  - choose:
+    - conditions: '{{ prev_vol is not none }}'
+      sequence:
+      - service: media_player.volume_set
+        target:
+          entity_id: '{{ player }}'
+        data:
+          volume_level: '{{ prev_vol }}'
+        continue_on_error: true
+  - choose:
+    - conditions: '{{ was_playing and (resume | default(true)) }}'
+      sequence:
+      - choose:
+        - conditions: '{{ prev_source is not none }}'
           sequence:
-            - service: media_player.media_pause
-              target:
-                entity_id: "{{ player }}"
-              continue_on_error: true
-            - delay: "00:00:01"
-
-    - service: media_player.volume_set
-      target:
-        entity_id: "{{ player }}"
-      data:
-        volume_level: "{{ vol }}"
+          - service: media_player.select_source
+            target:
+              entity_id: '{{ player }}'
+            data:
+              source: '{{ prev_source }}'
+            continue_on_error: true
+      - service: media_player.media_play
+        target:
+          entity_id: '{{ player }}'
+        continue_on_error: true
+      - delay: 00:00:01
+      - service: media_player.media_play
+        target:
+          entity_id: '{{ player }}'
+        continue_on_error: true
+lights_on:
+  sequence:
+  - action: light.turn_off
+    metadata: {}
+    target:
+      device_id:
+      - af8c1436a5c3b874ff306b312ea18ccd
+      - f56ee4f07aef6b0da17d411d33a96de2
+      - ce3af2760b32d2208978ea3502319bdb
+      - 9002535e54ce7b42c0e9154b9b3b2dad
+      - aa48cf80d58b624ebff2053f36e9583b
+      - a8c438933ba0833a69793af1dd303db0
+      - c97596496bf73c7d706ba3012b523498
+    data: {}
+  alias: All Lights Off
+  description: ''
+kitchen_lights:
+  sequence:
+  - action: light.toggle
+    metadata: {}
+    target:
+      area_id: kitchen
+    data: {}
+  alias: KItchen LIghts
+  description: ''
+living_room:
+  sequence:
+  - action: light.toggle
+    metadata: {}
+    target:
+      area_id: living_room
+    data: {}
+  alias: Living Room Lights
+  description: ''
+bedroom_lights:
+  sequence:
+  - action: light.toggle
+    metadata: {}
+    target:
+      device_id: af8c1436a5c3b874ff306b312ea18ccd
+    data: {}
+  alias: Bedroom Lights
+  description: ''
+roborock_clean_rooms:
+  alias: Roborock Clean Rooms
+  icon: mdi:robot-vacuum
+  mode: single
+  description: 'Clean the chosen rooms. Robot rooms map to HA areas in the vacuum''s
+    entity settings: Room1 = living_room, Room2 = kitchen, Room3 = bedroom, Room4
+    = bathroom. Vacuum-only by default; pass mode vac_and_mop or mop to mop.'
+  fields:
+    areas:
+      name: Rooms
+      required: true
+      selector:
+        area:
+          multiple: true
+    mode:
+      name: Cleaning mode
+      default: vacuum
+      selector:
+        select:
+          options:
+          - vacuum
+          - vac_and_mop
+          - mop
+  sequence:
+  - action: select.select_option
+    target:
+      entity_id: select.roborock_q10_s5_cleaning_mode
+    data:
+      option: '{{ mode | default(''vacuum'') }}'
+  - delay: 2
+  - action: vacuum.clean_area
+    target:
+      entity_id: vacuum.roborock_q10_s5
+    data:
+      cleaning_area_id: '{{ [areas] if areas is string else areas }}'
+vacuum_bedroom:
+  alias: Vacuum Bedroom
+  icon: mdi:robot-vacuum
+  mode: single
+  description: Vacuum-only clean of the bedroom (exposed to Apple Home). Turn on other
+    room switches within 10 s to clean them in the same run.
+  sequence:
+  - action: script.roborock_queue_room
+    data:
+      area: bedroom
+vacuum_living_room:
+  alias: Vacuum Living Room
+  icon: mdi:robot-vacuum
+  mode: single
+  description: Vacuum-only clean of the living room (exposed to Apple Home). Turn
+    on other room switches within 10 s to clean them in the same run.
+  sequence:
+  - action: script.roborock_queue_room
+    data:
+      area: living_room
+vacuum_kitchen:
+  alias: Vacuum Kitchen
+  icon: mdi:robot-vacuum
+  mode: single
+  description: Vacuum-only clean of the kitchen (exposed to Apple Home). Turn on other
+    room switches within 10 s to clean them in the same run.
+  sequence:
+  - action: script.roborock_queue_room
+    data:
+      area: kitchen
+vacuum_bathroom:
+  alias: Vacuum Bathroom
+  icon: mdi:robot-vacuum
+  mode: single
+  description: Vacuum-only clean of the bathroom (exposed to Apple Home). Turn on
+    other room switches within 10 s to clean them in the same run.
+  sequence:
+  - action: script.roborock_queue_room
+    data:
+      area: bathroom
+roborock_queue_room:
+  alias: Roborock Queue Room
+  icon: mdi:playlist-plus
+  mode: queued
+  max: 10
+  description: Adds a room to input_text.roborock_pending_rooms and (re)starts the
+    10 s collection window. Queued mode serialises the appends so simultaneous taps
+    (Siri naming two rooms, an Apple Home scene) are all kept.
+  fields:
+    area:
+      name: Room
+      required: true
+      selector:
+        area: {}
+  sequence:
+  - variables:
+      rooms: '{{ (states(''input_text.roborock_pending_rooms'').split('','') | select
+        | list + [area]) | unique | list }}'
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.roborock_pending_rooms
+    data:
+      value: '{{ rooms | join('','') }}'
+  - action: script.turn_on
+    target:
+      entity_id: script.roborock_run_queued_rooms
+roborock_run_queued_rooms:
+  alias: Roborock Run Queued Rooms
+  icon: mdi:robot-vacuum
+  mode: restart
+  description: Waits 10 s after the last queued room (each new room restarts the wait),
+    then cleans every queued room in one vacuum-only run.
+  sequence:
+  - delay: 10
+  - variables:
+      areas: '{{ states(''input_text.roborock_pending_rooms'').split('','') | select
+        | list }}'
+  - condition: template
+    value_template: '{{ areas | length > 0 }}'
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.roborock_pending_rooms
+    data:
+      value: ''
+  - action: script.turn_on
+    target:
+      entity_id: script.roborock_clean_rooms
+    data:
+      variables:
+        areas: '{{ areas }}'
+sleep_scene:
+  alias: Sleep Scene
+  icon: mdi:sleep
+  mode: single
+  description: 'Everything off for the night: every light fades out, the light plugs
+    and wall switches turn off (same set as the sleep switch long press), and any
+    bedroom audio still playing is paused. Run by automation sleep_onset_scene when
+    the Sleepal lamp detects sleep; can also be run by hand.'
+  sequence:
+  - parallel:
+    - action: light.turn_off
       continue_on_error: true
-
-    - service: tts.speak
       target:
-        entity_id: tts.piper
+        entity_id: all
       data:
-        media_player_entity_id: "{{ player }}"
-        message: "{{ message }}"
-        cache: true
-        options:
-          preferred_format: mp3
+        transition: 30
+    - action: switch.turn_off
       continue_on_error: true
-
-    - delay: "{{ restore_delay_s }}"
-
-    - choose:
-        - conditions: "{{ prev_vol is not none }}"
-          sequence:
-            - service: media_player.volume_set
-              target:
-                entity_id: "{{ player }}"
-              data:
-                volume_level: "{{ prev_vol }}"
-              continue_on_error: true
-
-    # Best-effort resume
-    - choose:
-        - conditions: "{{ was_playing and (resume | default(true)) }}"
-          sequence:
-            # restore source if the integration supports it
-            - choose:
-                - conditions: "{{ prev_source is not none }}"
-                  sequence:
-                    - service: media_player.select_source
-                      target:
-                        entity_id: "{{ player }}"
-                      data:
-                        source: "{{ prev_source }}"
-                      continue_on_error: true
-
-            - service: media_player.media_play
-              target:
-                entity_id: "{{ player }}"
-              continue_on_error: true
-            - delay: "00:00:01"
-            - service: media_player.media_play
-              target:
-                entity_id: "{{ player }}"
-              continue_on_error: true
+      target:
+        entity_id:
+        - switch.bedroom_light_switch
+        - switch.bathroom_light_switch
+        - switch.bedlamp_plug
+    - variables:
+        playing: "{{ ['media_player.main_bedroom', 'media_player.main_bedroom_2',
+          'media_player.soundbar_rosurya_desktop_2'] | select('is_state', 'playing')
+          | list }}"
+    - if:
+      - condition: template
+        value_template: '{{ playing | count > 0 }}'
+      then:
+      - action: media_player.media_pause
+        continue_on_error: true
+        target:
+          entity_id: '{{ playing }}'
+night_path_light:
+  alias: Night Path Light
+  icon: mdi:weather-night
+  mode: single
+  description: 'Dim, warm light for getting up at night: the bedroom light at 3%
+    and its warmest white, so you can see without bright light waking you up. Add
+    lights on the way to the bathroom here if wanted.'
+  sequence:
+  - action: light.turn_on
+    continue_on_error: true
+    target:
+      entity_id: light.bedroom_bedroom_light
+    data:
+      color_temp_kelvin: 2200
+      brightness_pct: 3
+      transition: 2
+pre_sleep_routine:
+  alias: Pre-Sleep Routine
+  icon: mdi:bed-clock
+  mode: single
+  description: 'Wind-down once you lie down: bedroom lights (ceiling light, Sleepal
+    lamp) that are on fade over a minute to their warmest white at 1%, every other
+    light fades off, bedroom audio is turned down to 25% if louder, the agent''s
+    spoken confirmations are muted until morning, and the overnight thermostat curve
+    starts (Sleep Climate Cool Down, which also schedules the warm-up). Run by automation
+    pre_sleep_on_lying_down; can also be run by hand.'
+  variables:
+    bedroom_lights:
+    - light.bedroom_bedroom_light
+    - light.sleepal_ai_lamp_light_1
+    bedroom_on: "{{ bedroom_lights | select('is_state', 'on') | list }}"
+    other_on: "{{ states.light | selectattr('state', 'eq', 'on') | map(attribute='entity_id')
+      | reject('in', bedroom_lights) | list }}"
+  sequence:
+  - parallel:
+    - if:
+      - condition: template
+        value_template: '{{ bedroom_on | count > 0 }}'
+      then:
+      - action: light.turn_on
+        continue_on_error: true
+        target:
+          entity_id: '{{ bedroom_on }}'
+        data:
+          color_temp_kelvin: 2200
+          brightness_pct: 1
+          transition: 60
+    - if:
+      - condition: template
+        value_template: '{{ other_on | count > 0 }}'
+      then:
+      - action: light.turn_off
+        continue_on_error: true
+        target:
+          entity_id: '{{ other_on }}'
+        data:
+          transition: 30
+    - repeat:
+        for_each: "{{ ['media_player.main_bedroom', 'media_player.main_bedroom_2',
+          'media_player.soundbar_rosurya_desktop_2'] | select('is_state', 'playing')
+          | list }}"
+        sequence:
+        - if:
+          - condition: template
+            value_template: '{{ (state_attr(repeat.item, ''volume_level'') | float(0))
+              > 0.25 }}'
+          then:
+          - action: media_player.volume_set
+            continue_on_error: true
+            target:
+              entity_id: '{{ repeat.item }}'
+            data:
+              volume_level: 0.25
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.agent_speak_confirmations
+    - if:
+      - condition: template
+        value_template: '{% set t = state_attr(''automation.sleep_climate_cool_down'',
+          ''last_triggered'') %}{{ t is none or now() - t > timedelta(hours=8) }}'
+      then:
+      - action: automation.trigger
+        target:
+          entity_id: automation.sleep_climate_cool_down
+        data:
+          skip_condition: true
