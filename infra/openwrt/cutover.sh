@@ -14,7 +14,7 @@
 #   - LAN moves to <router-ip>/24 -- the XB's old gateway address -- and every
 #     known device is pinned to the IP it has today. Nothing that hardcodes an
 #     address (HA, the agent .env, Matter, HomeKit) has to change.
-#   - Caddy's ports (80/tcp, 443/tcp+udp) are forwarded to the Jetson.
+#   - Caddy's port (443/tcp+udp) is forwarded to the Jetson.
 #   - The temporary WAN-side SSH / AdGuard rules for the Jetson are removed;
 #     the Jetson manages the router from the LAN side from now on.
 #
@@ -79,15 +79,9 @@ done < "$LEASES"
 echo "static leases: $n"
 
 # --- Firewall -------------------------------------------------------------
-uci set firewall.fwd_caddy_http=redirect
-uci set firewall.fwd_caddy_http.name='Caddy HTTP'
-uci set firewall.fwd_caddy_http.src=wan
-uci set firewall.fwd_caddy_http.proto=tcp
-uci set firewall.fwd_caddy_http.src_dport=80
-uci set firewall.fwd_caddy_http.dest=lan
-uci set "firewall.fwd_caddy_http.dest_ip=$JETSON"
-uci set firewall.fwd_caddy_http.dest_port=80
-uci set firewall.fwd_caddy_http.target=DNAT
+# Only 443: Comcast blocks inbound 80, and Caddy gets certificates over
+# TLS-ALPN-01 on 443 (see ~/exposer/CLAUDE.md).
+uci -q delete firewall.fwd_caddy_http || true
 
 uci set firewall.fwd_caddy_https=redirect
 uci set firewall.fwd_caddy_https.name='Caddy HTTPS + HTTP/3'

@@ -1,0 +1,96 @@
+#!/bin/sh
+# wifi-curfew -- keep the office and personal laptops off Wi-Fi at lunch and
+# at night.
+#
+# Schedule (router local time, America/New_York):
+#   lunch, every day               12:45-14:00
+#   night, Sun-Thu evenings        22:30-06:00
+#   night, Fri and Sat evenings    00:30-06:00   (22:30-00:30 stays open)
+#
+# Usage: wifi-curfew sync|status|check [<dow 1-7> <HH:MM>]
+#   sync    apply whatever the clock says. Run every minute from cron.
+#   status  on/off, by the schedule
+#   check   evaluate the schedule for a given day/time (1=Mon .. 7=Sun),
+#           without touching Wi-Fi. For testing.
+#
+# Mechanism: hostapd's ubus del_client with ban_time. It deauths the laptop if
+# it is connected and then refuses its probe/auth/assoc requests for the ban
+# period, on every radio. Nothing is reloaded, so no other device notices.
+# The ban lives in hostapd's memory, so `sync` refreshes it every minute: that
+# survives a wifi reload or reboot, and when the window ends the ban simply
+# lapses (within BAN_MS). This is a Wi-Fi cut, not a WAN cut: the laptops lose
+# the LAN as well. A laptop on Ethernet is not affected.
+#
+# MACs: the work laptop's hardware MAC and the MacBook's per-SSID private
+# address (same entries as dhcp.work-laptop / dhcp.macbook). If macOS is set to
+# a *rotating* private address, the ban stops matching -- keep it "Fixed".
+
+# Addresses and devices of this home; see private.env.example.
+PRIVATE_ENV=${PRIVATE_ENV:-/etc/homelab-private.env}
+[ -r "$PRIVATE_ENV" ] || { echo "missing $PRIVATE_ENV" >&2; exit 1; }
+. "$PRIVATE_ENV"
+: "${WORK_LAPTOP_MAC:?}" "${MACBOOK_MAC:?}"
+
+set -u
+
+MACS="$WORK_LAPTOP_MAC $MACBOOK_MAC"
+BAN_MS=150000
+STATE=/tmp/wifi-curfew.state
+
+# $1 = ISO weekday (1=Mon .. 7=Sun), $2 = minutes since midnight
+in_window() {
+	dow=$1 m=$2
+	# lunch 12:45-14:00
+	[ "$m" -ge 765 ] && [ "$m" -lt 840 ] && return 0
+	# early morning: Sat/Sun mornings follow a Fri/Sat night, which starts 00:30
+	if [ "$m" -lt 360 ]; then
+		case "$dow" in 6|7) [ "$m" -ge 30 ]; return ;; esac
+		return 0
+	fi
+	# evening 22:30 onward, except Fri and Sat
+	if [ "$m" -ge 1350 ]; then
+		case "$dow" in 5|6) return 1 ;; esac
+		return 0
+	fi
+	return 1
+}
+
+now_in_window() {
+	set -- $(date '+%u %H %M')
+	in_window "$1" $(( ${2#0} * 60 + ${3#0} ))
+}
+
+ban() {
+	for obj in $(ubus list 'hostapd.*' 2>/dev/null); do
+		for mac in $MACS; do
+			ubus call "$obj" del_client \
+				"{\"addr\":\"$mac\",\"reason\":5,\"deauth\":true,\"ban_time\":$BAN_MS}" \
+				>/dev/null 2>&1
+		done
+	done
+}
+
+case "${1:-}" in
+sync)
+	if now_in_window; then want=on; ban; else want=off; fi
+	# Log transitions only. If the state file cannot be written (full /tmp),
+	# stay quiet rather than logging every minute.
+	if [ "$(cat "$STATE" 2>/dev/null)" != "$want" ] &&
+		{ echo "$want" > "$STATE"; } 2>/dev/null; then
+		logger -t wifi-curfew "$want"
+	fi
+	echo "$want"
+	;;
+status)
+	now_in_window && echo on || echo off
+	;;
+check)
+	[ $# -eq 3 ] || { echo "usage: wifi-curfew check <dow 1-7> <HH:MM>" >&2; exit 2; }
+	h=${3%%:*} mm=${3##*:}
+	in_window "$2" $(( ${h#0} * 60 + ${mm#0} )) && echo on || echo off
+	;;
+*)
+	echo "usage: wifi-curfew sync|status|check <dow> <HH:MM>" >&2
+	exit 2
+	;;
+esac

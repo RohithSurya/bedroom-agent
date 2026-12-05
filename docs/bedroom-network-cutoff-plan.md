@@ -25,6 +25,12 @@ Plus one **house-wide, time-only** rule that does not involve presence at all:
 | No social media | 23:00-07:00 | personal devices | AdGuard per-client blocked services with its native schedule |
 | No Jellyfin | 01:00-07:00 | every device **inside the home** | `infra/openwrt/jellyfin-curfew`, cron on the router |
 
+| Laptops off Wi-Fi | 12:45-14:00 daily; 22:30-06:00 Sun-Thu nights, 00:30-06:00 Fri/Sat nights | work laptop + MacBook | `infra/openwrt/wifi-curfew`, hostapd ban, cron every minute |
+
+The laptop Wi-Fi curfew (added 2026-12-01) is a Wi-Fi cut, not a WAN cut:
+the laptops lose the LAN too. It keys on MAC, so a laptop on Ethernet is not
+affected, and the MacBook's private Wi-Fi address must stay "Fixed".
+
 Social media list: youtube, instagram, tiktok, facebook (includes Messenger),
 twitter, reddit, snapchat, twitch. Messaging (iMessage, WhatsApp, Telegram,
 Discord) stays open.
@@ -205,7 +211,7 @@ Done early, on 2026-10-19, before Phase 3 -- by decision.
 Scripted: `infra/openwrt/cutover.sh <ssid> <psk-file> <leases-file>` runs on
 the router just before the XB goes to bridge mode. It takes over the XB's SSID
 and password, moves LAN to <router-ip>/24, pins every known device to its current
-IP, forwards 80/443 to the Jetson, and drops the temporary WAN-side rules.
+IP, forwards 443 to the Jetson, and drops the temporary WAN-side rules.
 Order: run the script -> XB bridge mode (Xfinity app) -> move the Jetson and
 other wired devices from the XB to the Flint's LAN ports.
 
