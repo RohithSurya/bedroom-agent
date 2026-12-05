@@ -20,7 +20,7 @@ services:
     # Digest-pinned, not tag-pinned: mosquitto publishes no non-alpine 2.1.2 tag, so ":2"
     # is the finest version tag available and it floats across minors (2.0 -> 2.1 -> ...).
     # This freezes the exact build that was running. See ~/updater/CLAUDE.md.
-    image: eclipse-mosquitto:2@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
+    image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
     labels:
       - 'wud.tag.include=^2$$'
       - 'wud.watch.digest=true'
