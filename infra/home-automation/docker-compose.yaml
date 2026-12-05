@@ -1,7 +1,10 @@
 services:
   homeassistant:
     container_name: homeassistant
-    image: "ghcr.io/home-assistant/home-assistant:stable"
+    image: "ghcr.io/home-assistant/home-assistant:2026.10.4"   # pinned (see ~/updater)
+    labels:
+      - 'wud.tag.include=^\d+\.\d+\.\d+$$'
+      - 'updater.policy=approve'
     volumes:
       - ./ha_config:/config
       - /etc/localtime:/etc/localtime:ro
@@ -14,7 +17,14 @@ services:
 
   mosquitto:
     container_name: mosquitto
-    image: eclipse-mosquitto:2
+    # Digest-pinned, not tag-pinned: mosquitto publishes no non-alpine 2.1.2 tag, so ":2"
+    # is the finest version tag available and it floats across minors (2.0 -> 2.1 -> ...).
+    # This freezes the exact build that was running. See ~/updater/CLAUDE.md.
+    image: eclipse-mosquitto:2@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
+    labels:
+      - 'wud.tag.include=^2$$'
+      - 'wud.watch.digest=true'
+      - 'updater.policy=approve'
     restart: unless-stopped
     privileged: true
     network_mode: host
@@ -25,7 +35,12 @@ services:
 
   zigbee2mqtt:
     container_name: zigbee2mqtt
-    image: koenkk/zigbee2mqtt:latest
+    image: koenkk/zigbee2mqtt:2.14.3              # pinned; 2.x has shipped breaking config migrations
+    labels:
+      - 'wud.tag.include=^\d+\.\d+\.\d+$$'
+      # approve, not auto: it owns the Zigbee coordinator, so a bad release means the
+      # lights stop responding with no other control path. Worth a tap every time.
+      - 'updater.policy=approve'
     restart: unless-stopped
     network_mode: host
     privileged: true
@@ -39,3 +54,89 @@ services:
     devices:
       # Replace with your real ZBT-2 by-id path:
       - /dev/serial/by-id/usb-Nabu_Casa_ZBT-2_1CDBD45E756C-if00:/dev/ttyACM0
+  # Matter controller for HA. Required because this is plain Docker, not HA OS --
+  # the Matter integration is only a client; the server is ours to run.
+  # Host network is mandatory: Matter commissioning and operation are mDNS-based
+  # and will not cross a bridge network.
+  #
+  # matterjs-server replaced python-matter-server (archived 2026-06-23) on 2026-09-13.
+  # Same WebSocket API on :5580/ws, so HA needed no change. It migrated the python
+  # data in ./matter-server/data in place on first start; pre-migration backup is
+  # ~/matter-server-data-2026-09-13.tgz. The image runs as uid 1000, so the data dir
+  # must be owned by 1000:1000. The fabric is VendorId 0xFFF1 / FabricId 1, which
+  # is matterjs-server's default -- do NOT add --vendorid/--fabricid.
+  matter-server:
+    container_name: matter-server
+    # Pinned; :stable resolved to this digest on 2026-09-13. See ~/updater.
+    image: ghcr.io/matter-js/matterjs-server:1.5.5
+    labels:
+      - 'wud.tag.include=^\d+\.\d+\.\d+$$'
+      # approve: it owns the Matter fabric, and storage migrations are one-way.
+      - 'updater.policy=approve'
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TZ=America/New_York
+      # STORAGE_PATH=/data is the image default.
+    volumes:
+      - ./matter-server/data:/data
+    # BLE commissioning (Thread/BLE devices) is off. Nest thermostats are
+    # Matter-over-WiFi and share over IP. To enable: mount /run/dbus:/run/dbus:ro,
+    # set NOBLE_BINDINGS=dbus and BLUETOOTH_ADAPTER=0, and add command: ["--ble"].
+
+  # Music Assistant server. Web UI on :8095, stream server on :8097, Sendspin on
+  # :8927. Host network is mandatory: AirPlay/Cast discovery is mDNS-based and the
+  # players connect back to the stream server on the host IP.
+  # HA talks to it through the Music Assistant integration at http://localhost:8095.
+  music-assistant:
+    container_name: music-assistant
+    image: ghcr.io/music-assistant/server:2.10.9   # pinned (see ~/updater)
+    labels:
+      - 'wud.tag.include=^\d+\.\d+\.\d+$$'
+      # approve: 2.8 shipped a breaking player-merge that renamed HA entities.
+      - 'updater.policy=approve'
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TZ=America/New_York
+      - LOG_LEVEL=info
+    volumes:
+      - ./music-assistant/data:/data
+
+  # Bluetooth speakers (Sony HT-S400) as Sendspin players in Music Assistant.
+  # Third-party: github.com/trudenboy/sendspin-bt-bridge. It does not own a radio --
+  # it drives the HOST's BlueZ over D-Bus and plays into the HOST user's PulseAudio
+  # (uid 1000, linger on), so pairing is done on the host with bluetoothctl and the
+  # host needs pulseaudio-module-bluetooth. Web UI on :8088 (8080 is taken); each
+  # speaker gets a listener from :8928 up.
+  # Upstream's compose also mounts /run/user/1000/pipewire-0 and /dev/bus/usb; both
+  # are left out -- PipeWire is not running here (docker would create the path as a
+  # root-owned directory) and BlueZ needs no raw USB access.
+  sendspin-bt-bridge:
+    container_name: sendspin-bt-bridge
+    image: ghcr.io/trudenboy/sendspin-bt-bridge:2.76.6   # pinned (see ~/updater)
+    labels:
+      - 'wud.tag.include=^\d+\.\d+\.\d+$$'
+      # approve: single-maintainer project with host D-Bus access.
+      - 'updater.policy=approve'
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - music-assistant
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      - TZ=America/New_York
+      - SENDSPIN_SERVER=auto
+      - WEB_PORT=8088
+      - BASE_LISTEN_PORT=8928
+      - CONFIG_DIR=/config
+      - AUDIO_UID=1000
+      - AUDIO_GID=1000
+      - PULSE_SERVER=unix:/run/user/1000/pulse/native
+      - XDG_RUNTIME_DIR=/run/user/1000
+    volumes:
+      - /run/dbus:/run/dbus
+      - /run/user/1000/pulse:/run/user/1000/pulse
+      - ./sendspin-bt-bridge/config:/config
