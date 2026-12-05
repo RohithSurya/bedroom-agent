@@ -2,96 +2,982 @@
   alias: Bedroom Agent Voice Chat
   mode: single
   triggers:
-    - trigger: conversation
-      command:
-        # Catch every Assist utterance and let the bedroom-agent LLM route it.
-        - "{command}"
+  - trigger: conversation
+    command:
+    - '{command}'
   actions:
-    - action: rest_command.bedroom_agent_chat
+  - action: rest_command.bedroom_agent_chat
+    continue_on_error: true
+    data:
+      text: '{{ trigger.slots.command | default(trigger.sentence, true) }}'
+      state:
+        guest_mode: '{{ is_state(''input_boolean.guest_mode'', ''on'') }}'
+    response_variable: resp
+  - variables:
+      has_resp: '{{ resp is defined and resp is not none }}'
+      body: "{% if has_resp and resp.content is mapping %}\n  {{ resp.content }}\n{%
+        elif has_resp and resp.content %}\n  {{ resp.content | from_json }}\n{% else
+        %}\n  {{ dict() }}\n{% endif %}"
+      mode: "{% if 'mode' in body %}\n  {{ body['mode'] }}\n{% else %}\n  {{ '' }}\n{%
+        endif %}"
+      intent: "{% if 'decision' in body and body['decision'] is mapping and 'chosen_intent'
+        in body['decision'] %}\n  {{ body['decision']['chosen_intent'] }}\n{% elif
+        'input' in body and body['input'] is mapping and 'intent' in body['input']
+        %}\n  {{ body['input']['intent'] }}\n{% else %}\n  {{ '' }}\n{% endif %}"
+      info_summary: "{% if 'result' in body and body['result'] is mapping and 'summary'
+        in body['result'] %}\n  {{ body['result']['summary'] }}\n{% else %}\n  {{
+        '' }}\n{% endif %}"
+      decision: "{% if 'policy' in body and body['policy'] is mapping and 'decision'
+        in body['policy'] %}\n  {{ body['policy']['decision'] | lower }}\n{% elif
+        'decision' in body and body['decision'] is mapping and 'decision' in body['decision']
+        %}\n  {{ body['decision']['decision'] | lower }}\n{% else %}\n  {{ '' }}\n{%
+        endif %}"
+      reason: "{% if 'policy' in body and body['policy'] is mapping and 'reason' in
+        body['policy'] %}\n  {{ body['policy']['reason'] }}\n{% elif 'decision' in
+        body and body['decision'] is mapping and 'reason' in body['decision'] %}\n
+        \ {{ body['decision']['reason'] }}\n{% else %}\n  {{ '' }}\n{% endif %}"
+      reply: "{% if not has_resp %}\n  Bedroom agent is unavailable right now.\n{%
+        elif resp.status != 200 %}\n  Bedroom agent is unavailable right now.\n{%
+        elif mode == 'info' and info_summary %}\n  {{ info_summary }}\n{% elif decision
+        == 'deny' %}\n  {% if reason == 'guest_mode_on' %}\n    Guest mode is on.\n
+        \ {% elif reason == 'presence_required' %}\n    I do not detect anyone in
+        the room.\n  {% elif reason.startswith('cooldown_active:') %}\n    That action
+        is cooling down right now.\n  {% else %}\n    That request was blocked.\n
+        \ {% endif %}\n{% elif intent == 'focus_start' %}\n  Starting focus mode.\n{%
+        elif intent == 'focus_end' %}\n  Ending focus mode.\n{% elif intent == 'sleep_mode'
+        %}\n  Starting sleep mode.\n{% elif intent == 'comfort_adjust' %}\n  Adjusting
+        bedroom comfort.\n{% elif intent == 'fan_on' %}\n  Turning on the fan.\n{%
+        elif intent == 'fan_off' %}\n  Turning off the fan.\n{% elif intent == 'no_action'
+        %}\n  No action needed.\n{% else %}\n  Bedroom agent is handling it.\n{% endif
+        %}"
+  - set_conversation_response: '{{ reply }}'
+- id: bedroom_charge_limit_cutoff
+  alias: Bedroom Charge Limit Cutoff
+  description: 'Cut mains power to switch.bedroom_charging once the phone reaches
+    the high threshold, so it does not sit pinned at 100%. Reached by three independent
+    paths: the iOS Shortcut webhook (fast), the polling automation, and any organic
+    battery sensor update (this automation''s numeric_state trigger).'
+  mode: single
+  triggers:
+  - trigger: webhook
+    webhook_id: bedroom_charge_limit_reached
+    allowed_methods:
+    - POST
+    - PUT
+    local_only: true
+  - trigger: numeric_state
+    entity_id: sensor.rohith_suryas_iphone_battery_level
+    above: input_number.charge_limit_high
+  conditions:
+  - condition: state
+    entity_id: input_boolean.charge_limit_enabled
+    state: 'on'
+  - condition: state
+    entity_id: switch.bedroom_charging
+    state: 'on'
+  - condition: template
+    value_template: "{{ states('sensor.rohith_suryas_iphone_battery_level') | int(0)\n
+      \  >= states('input_number.charge_limit_high') | int(85) }}"
+  actions:
+  - action: switch.turn_off
+    target:
+      entity_id: switch.bedroom_charging
+  - action: input_boolean.turn_on
+    target:
+      entity_id: input_boolean.charge_limit_holding
+  - action: logbook.log
+    data:
+      name: Charge limit
+      entity_id: switch.bedroom_charging
+      message: Cut charging power at {{ states('sensor.rohith_suryas_iphone_battery_level')
+        }}% (limit {{ states('input_number.charge_limit_high') | int(85) }}%)
+- id: bedroom_charge_limit_resume
+  alias: Bedroom Charge Limit Resume
+  description: Restore power to the charger once the phone falls back below the low
+    threshold, keeping it inside the healthy band overnight.
+  mode: single
+  triggers:
+  - trigger: webhook
+    webhook_id: bedroom_charge_resume
+    allowed_methods:
+    - POST
+    - PUT
+    local_only: true
+  - trigger: numeric_state
+    entity_id: sensor.rohith_suryas_iphone_battery_level
+    below: input_number.charge_limit_low
+  conditions:
+  - condition: state
+    entity_id: input_boolean.charge_limit_enabled
+    state: 'on'
+  - condition: state
+    entity_id: switch.bedroom_charging
+    state: 'off'
+  - condition: state
+    entity_id: input_boolean.charge_limit_holding
+    state: 'on'
+  - condition: template
+    value_template: "{{ states('sensor.rohith_suryas_iphone_battery_level') | int(100)\n
+      \  < states('input_number.charge_limit_low') | int(75) }}"
+  actions:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.bedroom_charging
+  - action: logbook.log
+    data:
+      name: Charge limit
+      entity_id: switch.bedroom_charging
+      message: Restored charging power at {{ states('sensor.rohith_suryas_iphone_battery_level')
+        }}% (resume below {{ states('input_number.charge_limit_low') | int(75) }}%)
+- id: bedroom_charge_limit_poll
+  alias: Bedroom Charge Limit Poll
+  description: iOS suppresses background sensor pushes -- the phone's battery sensor
+    has gone 9+ hours between updates -- so a battery threshold alone would miss the
+    cutoff by hours. While the plug actually draws current, nudge the companion app
+    to refresh its sensors and re-check the level. Gated on the plug's own power metering
+    so it never polls when nothing is plugged in.
+  mode: restart
+  triggers:
+  - trigger: numeric_state
+    entity_id: sensor.bedroom_charging_power
+    above: 2
+    for: 00:01:00
+  conditions:
+  - condition: state
+    entity_id: input_boolean.charge_limit_enabled
+    state: 'on'
+  actions:
+  - repeat:
+      while:
+      - condition: template
+        value_template: "{{ repeat.index <= 40\n   and is_state('switch.bedroom_charging',
+          'on')\n   and states('sensor.bedroom_charging_power') | float(0) > 2 }}"
+      sequence:
+      - action: notify.mobile_app_rohith_suryas_iphone
+        continue_on_error: true
+        data:
+          message: request_location_update
+      - delay: 00:03:00
+      - if:
+        - condition: template
+          value_template: "{{ states('sensor.rohith_suryas_iphone_battery_level')
+            | int(0)\n   >= states('input_number.charge_limit_high') | int(85) }}"
+        then:
+        - action: switch.turn_off
+          target:
+            entity_id: switch.bedroom_charging
+        - action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.charge_limit_holding
+        - action: logbook.log
+          data:
+            name: Charge limit
+            entity_id: switch.bedroom_charging
+            message: Cut charging power at {{ states('sensor.rohith_suryas_iphone_battery_level')
+              }}% via polling fallback
+        - stop: Charge limit reached
+- id: bedroom_charge_limit_clear_hold
+  alias: Bedroom Charge Limit Clear Hold
+  description: Clear the holding flag whenever the charger plug comes back on, from
+    any source -- the resume automation, the HA UI, or the button on the plug. Keeps
+    a manual power-on from leaving a stale hold that would let resume re-energise
+    a plug the user had deliberately switched off later.
+  mode: single
+  triggers:
+  - trigger: state
+    entity_id: switch.bedroom_charging
+    from: 'off'
+    to: 'on'
+  actions:
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.charge_limit_holding
+- id: '1789678894289'
+  alias: Leaving Home
+  description: ''
+  triggers:
+  - trigger: zone.left
+    target:
+      entity_id: person.rohith_surya_podugu
+    options:
+      behavior: each
+      for:
+        hours: 0
+        minutes: 5
+        seconds: 0
+      zone: zone.home
+  conditions: []
+  actions:
+  - action: script.toggle
+    metadata: {}
+    target:
+      entity_id: script.all_lights_off
+    data: {}
+  - action: climate.set_temperature
+    metadata: {}
+    target:
+      entity_id: climate.nest_thermostat
+    data:
+      temperature: 82
+      target_temp_high: 84
+      target_temp_low: 81
+  mode: single
+- id: '1789681535886'
+  alias: Coming Home
+  description: ''
+  triggers:
+  - trigger: zone.entered
+    target:
+      entity_id: person.rohith_surya_podugu
+    options:
+      behavior: each
+      for:
+        hours: 0
+        minutes: 1
+        seconds: 0
+      zone: zone.home
+  conditions: []
+  actions:
+  - action: climate.set_temperature
+    metadata: {}
+    target:
+      entity_id: climate.nest_thermostat
+    data:
+      temperature: 76
+  - action: light.turn_on
+    metadata: {}
+    target:
+      entity_id:
+      - light.living_room_living_room_light
+      - light.living_room_entryway
+    data: {}
+  mode: single
+- id: sleep_switch_single_click_lights_off
+  alias: Sleep Switch Actions
+  description: 'SNZB-01P (sleep_switch and its spare sleep_switch_two): single press
+    toggles the bedroom light; double press turns on every light; long press turns
+    off every light (and light plugs/switches) for sleep.'
+  triggers:
+  - trigger: mqtt
+    id: single
+    topic: zigbee2mqtt/sleep_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: single
+  - trigger: mqtt
+    id: double
+    topic: zigbee2mqtt/sleep_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: double
+  - trigger: mqtt
+    id: long
+    topic: zigbee2mqtt/sleep_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: long
+  - trigger: mqtt
+    id: single
+    topic: zigbee2mqtt/sleep_switch_two
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: single
+  - trigger: mqtt
+    id: double
+    topic: zigbee2mqtt/sleep_switch_two
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: double
+  - trigger: mqtt
+    id: long
+    topic: zigbee2mqtt/sleep_switch_two
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: long
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: single
+      sequence:
+      - action: light.toggle
+        continue_on_error: true
+        target:
+          entity_id: light.bedroom_bedroom_light
+    - conditions:
+      - condition: trigger
+        id: double
+      sequence:
+      - parallel:
+        - action: light.turn_on
+          continue_on_error: true
+          target:
+            entity_id: all
+        - action: switch.turn_on
+          continue_on_error: true
+          target:
+            entity_id:
+            - switch.bedroom_light_switch
+            - switch.bathroom_light_switch
+            - switch.bedlamp_plug
+    - conditions:
+      - condition: trigger
+        id: long
+      sequence:
+      - parallel:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id: all
+        - action: switch.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - switch.bedroom_light_switch
+            - switch.bathroom_light_switch
+            - switch.bedlamp_plug
+  mode: restart
+- id: entryway_zigbee_switch_actions
+  alias: Entryway Switch Actions
+  description: 'SNZB-01P: single press toggles the two entryway lights (living room
+    + entryway) together; double press toggles the bedroom light; long press turns
+    off every light (and light plugs/switches).'
+  triggers:
+  - trigger: mqtt
+    id: single
+    topic: zigbee2mqtt/entryway_zigbee_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: single
+  - trigger: mqtt
+    id: double
+    topic: zigbee2mqtt/entryway_zigbee_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: double
+  - trigger: mqtt
+    id: long
+    topic: zigbee2mqtt/entryway_zigbee_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: long
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: single
+      sequence:
+      - if:
+        - condition: state
+          entity_id:
+          - light.living_room_living_room_light
+          - light.living_room_entryway
+          match: any
+          state: 'on'
+        then:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.living_room_living_room_light
+            - light.living_room_entryway
+        else:
+        - action: light.turn_on
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.living_room_living_room_light
+            - light.living_room_entryway
+    - conditions:
+      - condition: trigger
+        id: double
+      sequence:
+      - action: light.toggle
+        continue_on_error: true
+        target:
+          entity_id: light.bedroom_bedroom_light
+    - conditions:
+      - condition: trigger
+        id: long
+      sequence:
+      - parallel:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id: all
+        - action: switch.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - switch.bedroom_light_switch
+            - switch.bathroom_light_switch
+            - switch.bedlamp_plug
+  mode: restart
+- id: kitchen_switch_actions
+  alias: Kitchen Switch Actions
+  description: 'ZG-101ZD knob: single press toggles the kitchen lights; double press
+    toggles the two entryway lights (living room + entryway) together; long press
+    turns off every light (and light plugs/switches).'
+  triggers:
+  - trigger: mqtt
+    id: single
+    topic: zigbee2mqtt/kitchen_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: single
+  - trigger: mqtt
+    id: double
+    topic: zigbee2mqtt/kitchen_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: double
+  - trigger: mqtt
+    id: hold
+    topic: zigbee2mqtt/kitchen_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: hold
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: single
+      sequence:
+      - if:
+        - condition: state
+          entity_id:
+          - light.kitchen_kitchen_disk_rack_up
+          - light.kitchen_kitchen_water_filter_up
+          - light.kitchen_kitchen_fridge_up
+          - light.kitchen_kitchen_trash_up
+          match: any
+          state: 'on'
+        then:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.kitchen_kitchen_disk_rack_up
+            - light.kitchen_kitchen_water_filter_up
+            - light.kitchen_kitchen_fridge_up
+            - light.kitchen_kitchen_trash_up
+        else:
+        - action: light.turn_on
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.kitchen_kitchen_disk_rack_up
+            - light.kitchen_kitchen_water_filter_up
+            - light.kitchen_kitchen_fridge_up
+            - light.kitchen_kitchen_trash_up
+    - conditions:
+      - condition: trigger
+        id: double
+      sequence:
+      - if:
+        - condition: state
+          entity_id:
+          - light.living_room_living_room_light
+          - light.living_room_entryway
+          match: any
+          state: 'on'
+        then:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.living_room_living_room_light
+            - light.living_room_entryway
+        else:
+        - action: light.turn_on
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.living_room_living_room_light
+            - light.living_room_entryway
+    - conditions:
+      - condition: trigger
+        id: hold
+      sequence:
+      - parallel:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id: all
+        - action: switch.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - switch.bedroom_light_switch
+            - switch.bathroom_light_switch
+            - switch.bedlamp_plug
+  mode: restart
+- id: kitchen_switch_dimming
+  alias: Kitchen Switch Dimming
+  description: 'ZG-101ZD knob: each detent right/left raises/lowers the kitchen lights
+    by about 10%. Turning right from dark switches them on dim; turning left stops
+    at about 5% and never switches them off.'
+  triggers:
+  - trigger: mqtt
+    id: up
+    topic: zigbee2mqtt/kitchen_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: rotate_right
+  - trigger: mqtt
+    id: down
+    topic: zigbee2mqtt/kitchen_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: rotate_left
+  conditions: []
+  actions:
+  - variables:
+      kitchen_lights:
+      - light.kitchen_kitchen_disk_rack_up
+      - light.kitchen_kitchen_water_filter_up
+      - light.kitchen_kitchen_fridge_up
+      - light.kitchen_kitchen_trash_up
+      step: 26
+      floor: 13
+      on_lights: '{{ kitchen_lights | select(''is_state'', ''on'') | list }}'
+      current: '{{ (on_lights | map(''state_attr'', ''brightness'') | select(''number'')
+        | list + [0]) | max }}'
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: up
+      sequence:
+      - action: light.turn_on
+        continue_on_error: true
+        target:
+          entity_id: '{{ on_lights if on_lights | count > 0 else kitchen_lights }}'
+        data:
+          brightness: '{{ [current + step, 255] | min }}'
+          transition: 0.3
+    - conditions:
+      - condition: trigger
+        id: down
+      - condition: template
+        value_template: '{{ on_lights | count > 0 }}'
+      sequence:
+      - action: light.turn_on
+        continue_on_error: true
+        target:
+          entity_id: '{{ on_lights }}'
+        data:
+          brightness: '{{ [current - step, floor] | max }}'
+          transition: 0.3
+  mode: queued
+  max: 10
+- id: bedroom_switch_actions
+  alias: Bedroom Switch Actions
+  description: 'IH-K663 button at the bedroom entrance: single press toggles the bedroom
+    light; double press toggles the two entryway lights (living room + entryway) together.'
+  triggers:
+  - trigger: mqtt
+    id: single
+    topic: zigbee2mqtt/bedroom_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: single
+  - trigger: mqtt
+    id: double
+    topic: zigbee2mqtt/bedroom_switch
+    value_template: '{{ value_json.action | default('''') }}'
+    payload: double
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: single
+      sequence:
+      - action: light.toggle
+        continue_on_error: true
+        target:
+          entity_id: light.bedroom_bedroom_light
+    - conditions:
+      - condition: trigger
+        id: double
+      sequence:
+      - if:
+        - condition: state
+          entity_id:
+          - light.living_room_living_room_light
+          - light.living_room_entryway
+          match: any
+          state: 'on'
+        then:
+        - action: light.turn_off
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.living_room_living_room_light
+            - light.living_room_entryway
+        else:
+        - action: light.turn_on
+          continue_on_error: true
+          target:
+            entity_id:
+            - light.living_room_living_room_light
+            - light.living_room_entryway
+  mode: restart
+- id: roborock_default_vacuum_only
+  alias: Roborock Default Vacuum Only
+  description: 'Vacuum-only is the default cleaning mode. After any run ends (also
+    one started from the Roborock app with mopping on), switch the mode back to
+    vacuum, so the next whole-home start from Apple Home, Siri or the robot''s
+    button does not mop. Also re-asserts it when HA starts.'
+  triggers:
+  - trigger: state
+    entity_id: vacuum.roborock_q10_s5
+    to: docked
+    for: '00:01:00'
+  - trigger: homeassistant
+    event: start
+  conditions:
+  - condition: template
+    value_template: '{{ states(''select.roborock_q10_s5_cleaning_mode'') not in [''vacuum'',
+      ''unavailable'', ''unknown''] }}'
+  actions:
+  - action: select.select_option
+    target:
+      entity_id: select.roborock_q10_s5_cleaning_mode
+    data:
+      option: vacuum
+  mode: single
+- id: music_now_playing_notification
+  alias: Music Now Playing Notification
+  description: 'The Music Assistant iOS app only shows a lock screen card when the
+    phone itself is the player. For the HomePod/soundbar, keep one silent notification
+    per player on the iPhone with the current track and Pause/Next buttons (long-press
+    it). It is replaced on every track change and cleared once playback stops.'
+  triggers:
+  - trigger: state
+    id: change
+    entity_id: &ma_players
+    - media_player.main_bedroom_2
+    - media_player.soundbar_rosurya_desktop_2
+    - media_player.rohiths_macbook_pro
+  - trigger: state
+    id: stopped
+    entity_id: *ma_players
+    to:
+    - idle
+    - 'off'
+    - standby
+    - unavailable
+    for: 00:01:00
+  - trigger: state
+    id: stopped
+    entity_id: *ma_players
+    to: paused
+    for: 00:30:00
+  conditions:
+  - condition: template
+    value_template: "{{ trigger.id == 'stopped'\n   or (trigger.to_state.state in
+      ['playing', 'paused']\n       and (trigger.from_state is none\n            or
+      trigger.from_state.state != trigger.to_state.state\n            or trigger.from_state.attributes.media_title
+      != trigger.to_state.attributes.media_title)) }}"
+  variables:
+    player: '{{ trigger.entity_id }}'
+    tag: "ma_now_playing_{{ player | replace('media_player.', '') }}"
+  actions:
+  - if:
+    - condition: template
+      value_template: '{{ trigger.id == ''stopped'' }}'
+    then:
+    - action: notify.mobile_app_rohith_suryas_iphone
       continue_on_error: true
       data:
-        text: "{{ trigger.slots.command | default(trigger.sentence, true) }}"
-        state:
-          guest_mode: "{{ is_state('input_boolean.guest_mode', 'on') }}"
-      response_variable: resp
+        message: clear_notification
+        data:
+          tag: '{{ tag }}'
+    else:
     - variables:
-        has_resp: "{{ resp is defined and resp is not none }}"
-        body: >-
-          {% if has_resp and resp.content is mapping %}
-            {{ resp.content }}
-          {% elif has_resp and resp.content %}
-            {{ resp.content | from_json }}
-          {% else %}
-            {{ dict() }}
-          {% endif %}
-        mode: >-
-          {% if 'mode' in body %}
-            {{ body['mode'] }}
-          {% else %}
-            {{ '' }}
-          {% endif %}
-        intent: >-
-          {% if 'decision' in body and body['decision'] is mapping and 'chosen_intent' in body['decision'] %}
-            {{ body['decision']['chosen_intent'] }}
-          {% elif 'input' in body and body['input'] is mapping and 'intent' in body['input'] %}
-            {{ body['input']['intent'] }}
-          {% else %}
-            {{ '' }}
-          {% endif %}
-        info_summary: >-
-          {% if 'result' in body and body['result'] is mapping and 'summary' in body['result'] %}
-            {{ body['result']['summary'] }}
-          {% else %}
-            {{ '' }}
-          {% endif %}
-        decision: >-
-          {% if 'policy' in body and body['policy'] is mapping and 'decision' in body['policy'] %}
-            {{ body['policy']['decision'] | lower }}
-          {% elif 'decision' in body and body['decision'] is mapping and 'decision' in body['decision'] %}
-            {{ body['decision']['decision'] | lower }}
-          {% else %}
-            {{ '' }}
-          {% endif %}
-        reason: >-
-          {% if 'policy' in body and body['policy'] is mapping and 'reason' in body['policy'] %}
-            {{ body['policy']['reason'] }}
-          {% elif 'decision' in body and body['decision'] is mapping and 'reason' in body['decision'] %}
-            {{ body['decision']['reason'] }}
-          {% else %}
-            {{ '' }}
-          {% endif %}
-        reply: >-
-          {% if not has_resp %}
-            Bedroom agent is unavailable right now.
-          {% elif resp.status != 200 %}
-            Bedroom agent is unavailable right now.
-          {% elif mode == 'info' and info_summary %}
-            {{ info_summary }}
-          {% elif decision == 'deny' %}
-            {% if reason == 'guest_mode_on' %}
-              Guest mode is on.
-            {% elif reason == 'presence_required' %}
-              I do not detect anyone in the room.
-            {% elif reason.startswith('cooldown_active:') %}
-              That action is cooling down right now.
-            {% else %}
-              That request was blocked.
-            {% endif %}
-          {% elif intent == 'focus_start' %}
-            Starting focus mode.
-          {% elif intent == 'focus_end' %}
-            Ending focus mode.
-          {% elif intent == 'sleep_mode' %}
-            Starting sleep mode.
-          {% elif intent == 'comfort_adjust' %}
-            Adjusting bedroom comfort.
-          {% elif intent == 'fan_on' %}
-            Turning on the fan.
-          {% elif intent == 'fan_off' %}
-            Turning off the fan.
-          {% elif intent == 'no_action' %}
-            No action needed.
-          {% else %}
-            Bedroom agent is handling it.
-          {% endif %}
-    - set_conversation_response: "{{ reply }}"
+        a: '{{ trigger.to_state.attributes }}'
+        playing: "{{ trigger.to_state.state == 'playing' }}"
+        room: "{{ a.friendly_name | regex_replace(' @ .*$', '') }}"
+    - action: notify.mobile_app_rohith_suryas_iphone
+      continue_on_error: true
+      data:
+        title: '{{ a.media_title | default(''Music'') }}'
+        message: "{{ a.media_artist | default('') }}{{ ' · ' if a.media_artist
+          else '' }}{{ room }}{{ '' if playing else ' (paused)' }}"
+        data:
+          tag: '{{ tag }}'
+          group: music-now-playing
+          image: '{{ a.entity_picture | default('''') }}'
+          push:
+            interruption-level: passive
+          actions:
+          - action: "{{ ('MA_PAUSE::' if playing else 'MA_PLAY::') ~ player }}"
+            title: "{{ 'Pause' if playing else 'Play' }}"
+          - action: 'MA_NEXT::{{ player }}'
+            title: Next
+  mode: queued
+  max: 10
+- id: music_now_playing_actions
+  alias: Music Now Playing Actions
+  description: Handles the Pause/Play/Next buttons on the now-playing notification.
+  triggers:
+  - trigger: event
+    event_type: mobile_app_notification_action
+  conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.action is string\n   and trigger.event.data.action.startswith('MA_')\n
+      \  and '::' in trigger.event.data.action }}"
+  variables:
+    cmd: "{{ trigger.event.data.action.split('::')[0] }}"
+    player: "{{ trigger.event.data.action.split('::')[1] }}"
+  actions:
+  - action: "{{ {'MA_PAUSE': 'media_player.media_pause', 'MA_PLAY': 'media_player.media_play',
+      'MA_NEXT': 'media_player.media_next_track'}[cmd] }}"
+    target:
+      entity_id: '{{ player }}'
+  mode: queued
+- id: sleep_time_lights_warm_dim
+  alias: Sleep Time Lights Warm Dim
+  description: '22:00 wind-down signal: every light that is on fades to its warmest
+    white at 1%. Lights that are off stay off. The Govee bulbs bottom out around
+    2700 K and the Sleepal lamp at 2500 K; asking for 2200 K gets each one''s warmest.'
+  triggers:
+  - trigger: time
+    at: '22:00:00'
+  conditions:
+  - condition: template
+    value_template: '{{ states.light | selectattr(''state'', ''eq'', ''on'') | list
+      | count > 0 }}'
+  actions:
+  - action: light.turn_on
+    continue_on_error: true
+    target:
+      entity_id: '{{ states.light | selectattr(''state'', ''eq'', ''on'') | map(attribute=''entity_id'')
+        | list }}'
+    data:
+      color_temp_kelvin: 2200
+      brightness_pct: 1
+      transition: 30
+  mode: single
+- id: sleep_climate_cool_down
+  alias: Sleep Climate Cool Down
+  description: 'Start of sleep: once you have been lying in bed (Sleepal lying sensor)
+    with the bedroom light off for 10 minutes, between 22:00 and 04:00, cool the
+    house to input_number.sleep_start_temp (heat_cool, heat floor 1.5 C below).
+    Runs at most once a night; Sleep Climate Warm Up raises it later.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.sleepal_in_bed
+    to: 'on'
+    for: 00:10:00
+  - trigger: state
+    entity_id: light.bedroom_bedroom_light
+    to:
+    - 'off'
+    - unavailable
+    for: 00:10:00
+  conditions:
+  - condition: time
+    after: '22:00:00'
+    before: 04:00:00
+  - condition: state
+    entity_id: person.rohith_surya_podugu
+    state: home
+  - condition: state
+    entity_id: binary_sensor.sleepal_in_bed
+    state: 'on'
+    for: 00:10:00
+  - condition: state
+    entity_id: light.bedroom_bedroom_light
+    state:
+    - 'off'
+    - unavailable
+    for: 00:10:00
+  - condition: template
+    value_template: '{{ this.attributes.last_triggered is none or now() - this.attributes.last_triggered
+      > timedelta(hours=8) }}'
+  actions:
+  - variables:
+      high_c: '{{ states(''input_number.sleep_start_temp'') | float(22) }}'
+  - action: climate.set_temperature
+    target:
+      entity_id: climate.nest_thermostat
+    data:
+      hvac_mode: heat_cool
+      target_temp_high: '{{ (high_c * 9 / 5 + 32) | round(1) }}'
+      target_temp_low: '{{ ((high_c - 1.5) * 9 / 5 + 32) | round(1) }}'
+  mode: single
+- id: sleep_climate_warm_up
+  alias: Sleep Climate Warm Up
+  description: 'input_number.sleep_warm_delay minutes after Sleep Climate Cool Down,
+    raise the heat setpoint to input_number.sleep_later_temp (cool ceiling 1.5 C
+    above). Skipped if the thermostat was changed by hand since the cool-down. Keyed
+    off the cool-down''s last_triggered rather than a delay, so an HA restart or
+    automation reload in between does not leave the house cold all night.'
+  triggers:
+  - trigger: template
+    value_template: '{% set t = state_attr(''automation.sleep_climate_cool_down'',
+      ''last_triggered'') %} {{ t is not none and now() - t >= timedelta(minutes=states(''input_number.sleep_warm_delay'')
+      | int(60)) }}'
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+  conditions:
+  - condition: template
+    value_template: '{% set t = state_attr(''automation.sleep_climate_cool_down'',
+      ''last_triggered'') %} {% set d = timedelta(minutes=states(''input_number.sleep_warm_delay'')
+      | int(60)) %} {{ t is not none and now() - t >= d and now() - t < d + timedelta(hours=6)
+      }}'
+  - condition: template
+    value_template: '{% set start_f = states(''input_number.sleep_start_temp'') |
+      float(22) * 9 / 5 + 32 %} {{ is_state(''climate.nest_thermostat'', ''heat_cool'')
+      and (state_attr(''climate.nest_thermostat'', ''target_temp_high'') | float(0)
+      - start_f) | abs < 1 }}'
+  actions:
+  - variables:
+      low_c: '{{ states(''input_number.sleep_later_temp'') | float(23.5) }}'
+  - action: climate.set_temperature
+    target:
+      entity_id: climate.nest_thermostat
+    data:
+      hvac_mode: heat_cool
+      target_temp_low: '{{ (low_c * 9 / 5 + 32) | round(1) }}'
+      target_temp_high: '{{ ((low_c + 1.5) * 9 / 5 + 32) | round(1) }}'
+  mode: single
+- id: sleep_onset_scene
+  alias: Sleep Onset Scene
+  description: 'When the Sleepal lamp''s sleep sensor (binary_sensor.sleepal_asleep,
+    on-device sleep/wake detection) reports you asleep for 2 minutes between 19:00
+    and 08:00, run script.sleep_scene. Also re-runs after falling back asleep from
+    a night wake, so a light switched on at 3 AM goes off again. Daytime naps are
+    ignored.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.sleepal_asleep
+    to: 'on'
+    for: 00:02:00
+  conditions:
+  - condition: time
+    after: '19:00:00'
+    before: 08:00:00
+  - condition: state
+    entity_id: person.rohith_surya_podugu
+    state: home
+  actions:
+  - action: script.sleep_scene
+  mode: single
+- id: night_wake_path_light
+  alias: Night Wake Path Light
+  description: 'Getting out of bed at night (Sleepal occupancy_10, which turns on
+    when you get up beside the bed) between 22:00 and 06:30, after you have gone to
+    bed tonight (Sleep Climate Cool Down or Sleep Onset Scene ran in the last 10 h),
+    with the bedroom light off: run script.night_path_light. A light already on is
+    left alone.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.sleepal_out_of_bed
+    from: 'off'
+    to: 'on'
+    for: 00:00:05
+  conditions:
+  - condition: time
+    after: '22:00:00'
+    before: 06:30:00
+  - condition: state
+    entity_id: person.rohith_surya_podugu
+    state: home
+  - condition: state
+    entity_id: light.bedroom_bedroom_light
+    state: 'off'
+  - condition: template
+    value_template: "{% set ts = [state_attr('automation.sleep_climate_cool_down',
+      'last_triggered'), state_attr('automation.sleep_onset_scene', 'last_triggered')]
+      | select | list %} {{ ts | count > 0 and now() - (ts | max) < timedelta(hours=10)
+      }}"
+  actions:
+  - action: script.night_path_light
+  mode: single
+- id: in_bed_lights_off
+  alias: In Bed Lights Off
+  description: 'Getting back into bed between 22:00 and 07:00: once Sleepal occupancy_10
+    turns off (no longer up beside the bed) and you are lying in bed (occupancy_13)
+    30 s later, fade every light off. Keyed on occupancy_10 rather than the in-bed
+    sensor, which flickers on and off while you are in bed, so a reading light switched
+    on after lying down is not turned off again.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.sleepal_out_of_bed
+    from: 'on'
+    to: 'off'
+  conditions:
+  - condition: time
+    after: '22:00:00'
+    before: 07:00:00
+  - condition: state
+    entity_id: person.rohith_surya_podugu
+    state: home
+  actions:
+  - wait_for_trigger:
+    - trigger: state
+      entity_id: binary_sensor.sleepal_in_bed
+      to: 'on'
+    timeout: 00:01:00
+    continue_on_timeout: true
+  - condition: state
+    entity_id: binary_sensor.sleepal_in_bed
+    state: 'on'
+  - delay: 00:00:30
+  - condition: state
+    entity_id: binary_sensor.sleepal_in_bed
+    state: 'on'
+  - condition: template
+    value_template: "{{ states.light | selectattr('state', 'eq', 'on') | list | count
+      > 0 }}"
+  - action: light.turn_off
+    continue_on_error: true
+    target:
+      entity_id: all
+    data:
+      transition: 10
+  mode: restart
+- id: pre_sleep_on_lying_down
+  alias: Pre-Sleep On Lying Down
+  description: 'Once you have been lying in bed (Sleepal occupancy_13) for 5 minutes
+    between 21:30 and 04:00 and are not already asleep, run script.pre_sleep_routine.
+    Once a night: the in-bed sensor flickers while you are in bed, and lying down
+    again after a night wake is handled by In Bed Lights Off.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.sleepal_in_bed
+    to: 'on'
+    for: 00:05:00
+  conditions:
+  - condition: time
+    after: '21:30:00'
+    before: 04:00:00
+  - condition: state
+    entity_id: person.rohith_surya_podugu
+    state: home
+  - condition: state
+    entity_id: binary_sensor.sleepal_asleep
+    state: 'off'
+  - condition: template
+    value_template: '{{ this.attributes.last_triggered is none or now() - this.attributes.last_triggered
+      > timedelta(hours=8) }}'
+  actions:
+  - action: script.pre_sleep_routine
+  mode: single
+- id: morning_unmute_agent
+  alias: Morning Unmute Agent
+  description: 'Turns the agent''s spoken confirmations back on after the night: once
+    you have been out of bed (Sleepal occupancy_13 off) for 15 minutes between 05:30
+    and 13:00, or at 13:00 regardless.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.sleepal_in_bed
+    to: 'off'
+    for: 00:15:00
+  - trigger: time
+    at: '13:00:00'
+  conditions:
+  - condition: time
+    after: 05:30:00
+    before: '13:00:01'
+  - condition: state
+    entity_id: input_boolean.agent_speak_confirmations
+    state: 'off'
+  actions:
+  - action: input_boolean.turn_on
+    target:
+      entity_id: input_boolean.agent_speak_confirmations
+  mode: single

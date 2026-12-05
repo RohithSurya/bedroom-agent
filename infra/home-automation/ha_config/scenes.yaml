@@ -1,0 +1,77 @@
+- id: '1790167576352'
+  name: sleep time
+  entities:
+    light.kitchen_kitchen_disk_rack_up:
+      min_color_temp_kelvin: 15
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Kitchen Disk Rack Up
+      supported_features: 32
+      state: 'off'
+    light.kitchen_kitchen_trash_up:
+      min_color_temp_kelvin: 15
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Kitchen Trash Up
+      supported_features: 32
+      state: 'off'
+    light.kitchen_kitchen_water_filter_up:
+      min_color_temp_kelvin: 15
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Kitchen Water Filter Up
+      supported_features: 32
+      state: 'off'
+    light.kitchen_kitchen_fridge_up:
+      min_color_temp_kelvin: 15
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Kitchen Fridge Up
+      supported_features: 32
+      state: 'off'
+  metadata:
+    light.kitchen_kitchen_disk_rack_up:
+      entity_only: true
+    light.kitchen_kitchen_trash_up:
+      entity_only: true
+    light.kitchen_kitchen_water_filter_up:
+      entity_only: true
+    light.kitchen_kitchen_fridge_up:
+      entity_only: true
+  icon: mdi:sleep
