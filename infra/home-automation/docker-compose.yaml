@@ -90,7 +90,7 @@ services:
   # HA talks to it through the Music Assistant integration at http://localhost:8095.
   music-assistant:
     container_name: music-assistant
-    image: ghcr.io/music-assistant/server:2.10.9   # pinned (see ~/updater)
+    image: ghcr.io/music-assistant/server:2.10.15   # pinned (see ~/updater)
     labels:
       - 'wud.tag.include=^\d+\.\d+\.\d+$$'
       # approve: 2.8 shipped a breaking player-merge that renamed HA entities.
