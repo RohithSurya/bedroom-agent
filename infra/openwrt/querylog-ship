@@ -1,0 +1,46 @@
+#!/bin/sh
+# querylog-ship -- stream AdGuard Home's DNS query log to the HP's Loki.
+#
+# The router keeps 7 days of query log in RAM (AdGuard `querylog.interval:
+# 7d`); Loki keeps it long term (90 days, homelab logging/loki/loki.yaml).
+#
+# Each new querylog.json line is sent as an RFC 3164 syslog line over TCP to
+# the same Alloy listener logd already uses (<hp-ip>:1514), tagged
+# `adguard-querylog`. It bypasses logd on purpose: at ~45k queries/day the
+# 128 KB logread ring would hold only minutes of router logs otherwise.
+#
+# Grafana: {host="router", ident="adguard-querylog"} | json
+#   T = query time (UTC), QH = name, QT = type, IP = client, Result = filtering
+#
+# The base64 `Answer`/`OrigAnswer` (raw DNS wire format) is dropped -- it is
+# ~40% of each line and unreadable in Grafana.
+#
+# Loki stamps lines with arrival time, so AdGuard's `querylog.size_memory` is
+# kept small (20): it flushes to disk every few seconds instead of every ~30
+# minutes, and arrival time stays close to `T`.
+#
+# Run by procd (/etc/init.d/querylog-ship), which respawns it if the HP is
+# unreachable. Lines written while it is down are not resent.
+
+# Addresses and devices of this home; see private.env.example.
+PRIVATE_ENV=${PRIVATE_ENV:-/etc/homelab-private.env}
+[ -r "$PRIVATE_ENV" ] || { echo "missing $PRIVATE_ENV" >&2; exit 1; }
+. "$PRIVATE_ENV"
+: "${HP_IP:?}"
+
+set -u
+
+LOG=/var/lib/adguardhome/data/querylog.json
+DEST_HOST="$HP_IP"
+DEST_PORT=1514
+HOST=$(uci -q get system.@system[0].hostname || echo router)
+
+# Busybox tail -F follows the name, so AdGuard's rotation to .1 is handled.
+tail -n0 -F "$LOG" 2>/dev/null |
+	awk -v host="$HOST" '{
+		gsub(/,"(Orig)?Answer":"[^"]*"/, "")
+		# <134> = local0.info
+		printf "<134>%s %s adguard-querylog: %s\n", strftime("%b %e %H:%M:%S"), host, $0
+		fflush()
+	}' |
+	nc "$DEST_HOST" "$DEST_PORT"

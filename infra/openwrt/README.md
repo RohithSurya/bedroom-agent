@@ -11,18 +11,38 @@ GL.iNet Flint 2 on vanilla OpenWrt 25.12.5, hostname `flint2`. Since
 
 - LAN `<router-ip>/24`, Wi-Fi `<wifi-name>` (2.4 GHz WPA2, 5 GHz WPA2/WPA3). Every device
   from the XB era is pinned to its old IP; the Jetson stays `<jetson-ip>`.
-- WAN gets the public Comcast IP directly. Ports 80 and 443 (tcp, plus udp
-  for HTTP/3) are forwarded to the Jetson for Caddy.
+- WAN gets the public Comcast IP directly. Only port 443 (tcp, plus udp for
+  HTTP/3) is forwarded to the Jetson for Caddy. Not 80: Comcast blocks it and
+  Caddy issues certificates over TLS-ALPN-01 on 443.
 - From the Jetson: `ssh -i ~/.ssh/openwrt root@<router-ip>`.
 - AdGuard Home owns :53 for the whole house; dnsmasq sits on :54 and only
   does DHCP. AdGuard forwards `.lan` names and reverse lookups to it.
   The agent logs in to the AdGuard API as `bedroom-agent` (credentials in
   `apps/bedroom-agent/.env`).
 - Pre-cutover config backup: `/root/backup-20261019/` on the router.
+- DuckDNS: updated by the router itself (`ddns-scripts`, section
+  `ddns.duckdns`, log `/var/log/ddns/duckdns.log`). The token lives in
+  `/etc/config/ddns` (mode 600). See `docs/router-edge-plan.md`.
 - `jellyfin-curfew` (cron 01:00/07:00) blocks Jellyfin for home devices
   overnight; needs `kmod-nft-bridge`, which a sysupgrade drops -- reinstall
-  it after upgrading. `netblock` and `jellyfin-curfew` are listed in
-  `/etc/sysupgrade.conf` so the scripts themselves survive.
+  it after upgrading. `netblock`, `jellyfin-curfew`, `wifi-curfew` and
+  `querylog-ship` (+ its init script) are listed in `/etc/sysupgrade.conf`
+  so the scripts themselves survive.
+- `wifi-curfew` (cron every minute, `sync` at boot) keeps the work laptop
+  and the MacBook off Wi-Fi at lunch (12:45-14:00 daily) and at night
+  (22:30-06:00; Fri/Sat nights start at 00:30). It uses hostapd ubus bans:
+  no wifi reload, nobody else notices. `wifi-curfew check <dow> <HH:MM>`
+  evaluates the schedule without touching Wi-Fi.
+- `cronloglevel=9`: busybox crond logs every job run below that, which with
+  a per-minute job would send a line to Loki every minute.
+- AdGuard query log: 7 days, in RAM (`/var/lib/adguardhome`, tmpfs).
+  Rotation keeps one previous file, so up to ~14 days / ~235 MB.
+  `size_memory: 20` so it flushes every few seconds. At 90 days it had filled
+  `/tmp` by 2026-11-24 (500 MB in one month), after which AdGuard stopped logging, dnsmasq lost
+  `/tmp/dhcp.leases`, and `uci commit` (so `netblock`) failed.
+  Long-term copy: `querylog-ship` (procd service `/etc/init.d/querylog-ship`)
+  streams each new line to Loki on the HP (90-day retention) as
+  `{host="router", ident="adguard-querylog"} | json`.
 - After a cutover-style IPv6 prefix change, restart `matter-server`; it keeps
   retrying stale device addresses otherwise.
 - Remote syslog (since 2026-10-27): every router log line also goes to the
