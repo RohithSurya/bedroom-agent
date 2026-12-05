@@ -2,6 +2,31 @@
 # Loads default set of integrations. Do not remove.
 default_config:
 
+# HTTP proxy settings are NO LONGER configured here. HA 2026.8 imported them into
+# Settings > System > Network (stored in .storage/http); YAML support ends in 2027.2.
+# Edit them there, not here -- but do not remove them, because:
+#
+# Remote access arrives via the exposer stack's Caddy (the public HA hostname),
+# which is network_mode: host and dials HA on 127.0.0.1:8123. Without
+# use_x_forwarded_for + trusted_proxies (127.0.0.1, ::1), HA returns 400 to every
+# request carrying X-Forwarded-For -- i.e. every proxied request.
+#
+# trusted_proxies is what makes HA log the REAL client IP instead of 127.0.0.1.
+# The exposer fail2ban jail is useless without it, and HA's own ban logic would
+# otherwise ban Caddy itself and lock everyone out.
+
+# Do NOT add a `homeassistant:` key back here. Any `homeassistant:` block -- even
+# one holding only the URLs -- sets config_source=yaml, which makes HA lock the
+# WHOLE core-config form (name, address/lat-long, elevation, time zone, unit
+# system, currency, country) read-only in Settings > System > General.
+#
+# external_url / internal_url now live in Settings > System > Network
+# (.storage/core.config):
+#   Internet:      https://<public HA hostname>
+#   Local network: http://10.0.0.179:8123
+# They let the companion app switch between LAN and remote automatically, and
+# make links in notifications resolve correctly from outside the house.
+
 # Load frontend themes from the themes folder
 frontend:
   themes: !include_dir_merge_named themes
@@ -10,6 +35,80 @@ automation: !include automations.yaml
 script: !include scripts.yaml
 scene: !include scenes.yaml
 python_script:
+
+# Battery charge-limit helpers for switch.bedroom_charging (Third Reality 3RSP02028BZ).
+# Cut mains power to the phone charger at "high", restore it below "low", so the cell
+# does not sit pinned at 100% all night. Adjustable from the UI; the automations in
+# automations.yaml read these rather than hard-coded numbers.
+input_number:
+  charge_limit_high:
+    name: Charge Limit High
+    min: 50
+    max: 100
+    step: 1
+    initial: 85
+    unit_of_measurement: "%"
+    icon: mdi:battery-charging-80
+  charge_limit_low:
+    name: Charge Limit Low
+    min: 20
+    max: 95
+    step: 1
+    initial: 75
+    unit_of_measurement: "%"
+    icon: mdi:battery-charging-40
+  # Overnight thermostat curve (automations sleep_climate_cool_down / _warm_up).
+  # Celsius; the automations convert to the Nest's Fahrenheit. Like the charge
+  # limits above, a UI change lasts until the next HA restart; edit the initial
+  # value here to make it permanent.
+  sleep_start_temp:
+    name: Sleep Start Temperature
+    min: 18
+    max: 25
+    step: 0.5
+    initial: 22
+    unit_of_measurement: "°C"
+    icon: mdi:snowflake-thermometer
+  sleep_later_temp:
+    name: Sleep Later Temperature
+    min: 20
+    max: 26
+    step: 0.5
+    initial: 23.5
+    unit_of_measurement: "°C"
+    icon: mdi:sun-thermometer
+  sleep_warm_delay:
+    name: Sleep Warm-Up Delay
+    min: 15
+    max: 180
+    step: 5
+    initial: 60
+    unit_of_measurement: min
+    icon: mdi:timer-sand
+
+input_boolean:
+  charge_limit_enabled:
+    name: Charge Limit Enabled
+    initial: on
+    icon: mdi:battery-heart-variant
+  # Set when the limit cuts power, cleared whenever the plug comes back on.
+  # This is what tells resume "we switched this off" versus "a human did" --
+  # without it, resume would fight a deliberate manual power-off.
+  charge_limit_holding:
+    name: Charge Limit Holding
+    initial: off
+    icon: mdi:pause-octagon
+
+
+# Rooms queued by the "Vacuum <room>" switches (comma-separated HA area ids).
+# Switches turned on within a few seconds of each other become one Roborock run;
+# see script.roborock_queue_room.
+input_text:
+  roborock_pending_rooms:
+    name: Roborock Pending Rooms
+    max: 255
+    initial: ""
+    icon: mdi:robot-vacuum
 
 rest_command:
   bedroom_agent_run:
@@ -34,6 +133,91 @@ rest_command:
         "state": {{ state | default({}) | tojson }}
       }
 
+
+# Apple Home: one HomeKit bridge exposes the entities below to the Home app and
+# Siri (HomePod "Main Bedroom" acts as the Apple home hub). Defined here rather
+# than in the UI so the exposed set is version-controlled; the options form in
+# Settings > Devices > HomeKit Bridge is read-only as a result.
+#
+# Pair from the iPhone: Home app > + > Add Accessory > More options... >
+# "Bedroom Agent Bridge", then the 8-digit code from HA's notification (or the
+# QR code there). Pairing state lives in .storage/homekit.<entry_id>.state;
+# deleting the entry or that file means re-pairing.
+#
+# advertise_ip pins mDNS to the LAN address; otherwise HA also advertises on
+# tailscale0, and iOS can pick an address it cannot reach.
+#
+# Adding an entity: append it to include_entities, then
+# Developer tools > YAML > "HomeKit" reload (no restart needed). Max 150 per bridge.
+homekit:
+  - name: Bedroom Agent Bridge
+    port: 21064
+    advertise_ip: 10.0.0.179
+    # Only entities in active use (checked against recorder history and the
+    # agent's config, 2026-10-20). Left out on purpose: the Zigbee plugs, wall
+    # switches, door and presence sensors (no state change reaching HA since
+    # 2026-10-12, commands time out in Z2M) and scene.sleep_time (never
+    # activated). Re-add them once they work again.
+    filter:
+      include_entities:
+        # Lights (Matter)
+        - light.bedroom_bedroom_light
+        - light.sleepal_ai_lamp_light_1
+        - light.living_room_living_room_light
+        - light.living_room_entryway
+        - light.kitchen_kitchen_disk_rack_up
+        - light.kitchen_kitchen_fridge_up
+        - light.kitchen_kitchen_trash_up
+        - light.kitchen_kitchen_water_filter_up
+        # Climate (Matter)
+        - climate.nest_thermostat
+        # Vacuum (shows as a switch: on = whole-home clean, off = return to dock)
+        - vacuum.roborock_q10_s5
+        # Per-room vacuuming (scripts show as switches that turn back off)
+        - script.vacuum_bedroom
+        - script.vacuum_living_room
+        - script.vacuum_kitchen
+        - script.vacuum_bathroom
+        # Bedroom temp/humidity (Zigbee; also read by the agent)
+        - sensor.temp_humidity_sensor_temperature
+        - sensor.temp_humidity_sensor_humidity
+    entity_config:
+      light.bedroom_bedroom_light:
+        name: Bedroom Light
+      light.sleepal_ai_lamp_light_1:
+        name: Sleepal Lamp
+      light.living_room_living_room_light:
+        name: Living Room Light
+      light.living_room_entryway:
+        name: Entryway Light
+      light.kitchen_kitchen_disk_rack_up:
+        name: Dish Rack Light
+      light.kitchen_kitchen_fridge_up:
+        name: Fridge Light
+      light.kitchen_kitchen_trash_up:
+        name: Trash Light
+      light.kitchen_kitchen_water_filter_up:
+        name: Water Filter Light
+      climate.nest_thermostat:
+        name: Thermostat
+      vacuum.roborock_q10_s5:
+        name: Roborock
+        linked_battery_sensor: sensor.roborock_q10_s5_battery
+        low_battery_threshold: 20
+      script.vacuum_bedroom:
+        name: Vacuum Bedroom
+      script.vacuum_living_room:
+        name: Vacuum Living Room
+      script.vacuum_kitchen:
+        name: Vacuum Kitchen
+      script.vacuum_bathroom:
+        name: Vacuum Bathroom
+      sensor.temp_humidity_sensor_temperature:
+        name: Bedroom Temperature
+        linked_battery_sensor: sensor.temp_humidity_sensor_battery
+        low_battery_threshold: 20
+      sensor.temp_humidity_sensor_humidity:
+        name: Bedroom Humidity
 
 template:
   - fan:

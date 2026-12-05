@@ -13,6 +13,7 @@ frontend:
 advanced:
   channel: 25
   log_level: debug
+  last_seen: ISO_8601
 version: 5
 devices:
   '0x4ce175525d050000':
@@ -33,3 +34,15 @@ devices:
     friendly_name: bathroom_door_sensor
   '0xa4c13866097bd100':
     friendly_name: bathroom_light_switch
+  '0xffffb40e060767c3':
+    friendly_name: bedroom_charging
+  '0xf044d3fffe9c0ce3':
+    friendly_name: sleep_switch
+  '0xf044d3fffef7161f':
+    friendly_name: entryway_zigbee_switch
+  '0xa4c13893d89da236':
+    friendly_name: kitchen_switch
+  '0xf044d3fffef71642':
+    friendly_name: sleep_switch_two
+  '0xa4c1382772b88c2c':
+    friendly_name: bedroom_switch

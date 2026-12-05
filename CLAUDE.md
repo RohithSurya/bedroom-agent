@@ -99,7 +99,10 @@ MQTT (Zigbee2MQTT) → `MqttListener` → updates `belief` namespace in SQLite �
 | bedroom-agent (FastAPI) | 9000 |
 | llama.cpp (Ministral 3B) | 8081 |
 | Home Assistant | 8123 |
+| HomeKit Bridge (Apple Home) | 21064 |
 | Mosquitto (MQTT) | 1883 |
+| Music Assistant (UI / streams / Sendspin) | 8095 / 8097 / 8927 |
+| sendspin-bt-bridge (UI / first speaker) | 8088 / 8928 |
 
 The LLM service is managed by systemd (`llm.service`) and configured in `llama-server-config/`.
 
@@ -113,10 +116,15 @@ The LLM service is managed by systemd (`llm.service`) and configured in `llama-s
 cd infra/home-automation && docker compose up -d
 ```
 
-Three services:
-- **homeassistant** — HA instance (port 8123, host network, privileged); REST command endpoints for agent at 10.0.0.179:9000
+Six services:
+- **homeassistant** — HA instance (port 8123, host network, privileged); REST command endpoints for agent at 10.0.0.179:9000; HomeKit Bridge "Bedroom Agent Bridge" (port 21064) exposes the in-use lights, thermostat, Roborock and bedroom temp/humidity sensor to Apple Home/Siri — the exposed set is the `homekit:` block in `ha_config/configuration.yaml` (YAML-managed; adding a new bridge needs an HA restart, edits to an existing one only `homekit.reload`)
 - **mosquitto** — MQTT broker (port 1883 MQTT, 9001 WebSocket); anonymous access; persistence enabled
 - **zigbee2mqtt** — Zigbee-to-MQTT bridge via ZBT-2 USB dongle; depends on mosquitto
+- **matter-server** — matterjs-server (`ghcr.io/matter-js/matterjs-server`), HA's Matter controller at `ws://localhost:5580/ws`; host network; data in `matter-server/data` must be owned by uid 1000. Replaced python-matter-server (archived) on 2026-09-13.
+- **music-assistant** — Music Assistant server (`ghcr.io/music-assistant/server`), UI at `http://10.0.0.179:8095`; host network; plays to the HomePod "Main Bedroom" over AirPlay and to the soundbar through sendspin-bt-bridge. Added 2026-10-01.
+- **sendspin-bt-bridge** — third-party bridge (`ghcr.io/trudenboy/sendspin-bt-bridge`) exposing the Sony HT-S400 to Music Assistant as the Sendspin player "Soundbar". It owns no radio: it drives the **host's** BlueZ over D-Bus and the host user's PipeWire (`pipewire-pulse` socket, uid 1000; WirePlumber registers the A2DP endpoints), so speakers are paired on the host with `bluetoothctl` and listed in `sendspin-bt-bridge/config/config.json`. Host prerequisites: `libspa-0.2-bluetooth`; `/etc/systemd/system/bluetooth.service.d/zz-enable-audio.conf`, which undoes Jetson's stock `--noplugin=audio,a2dp,avrcp` (without it there is no A2DP); and `~/.config/wireplumber/wireplumber.conf.d/50-bluez-headless.conf`, which disables `monitor.bluez.seat-monitoring` — without it WirePlumber drops A2DP whenever no login/SSH session is open, connects fail with `a2dp-sink profile connect failed: Protocol not available`, and after 5 failures the bridge auto-releases the speaker (reclaim: `POST :8088/api/bt/management {"player_name": "Soundbar @ rosurya-desktop", "enabled": true}`). Restarting `bluetooth.service` stops HA's scanner; reload HA's Bluetooth config entry afterwards.
+
+> The running containers belong to the **root** compose project (`bedroom-agent`, via `include:`). Recreate services from the repo root (`docker compose up -d --no-deps <service>`); running compose from `infra/home-automation/` is a different project and fails with a container-name conflict.
 
 ### `wyoming/` *(required for voice)*
 
