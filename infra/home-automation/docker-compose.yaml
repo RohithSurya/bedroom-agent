@@ -35,7 +35,7 @@ services:
 
   zigbee2mqtt:
     container_name: zigbee2mqtt
-    image: koenkk/zigbee2mqtt:2.14.3              # pinned; 2.x has shipped breaking config migrations
+    image: koenkk/zigbee2mqtt:2.14.4              # pinned; 2.x has shipped breaking config migrations
     labels:
       - 'wud.tag.include=^\d+\.\d+\.\d+$$'
       # approve, not auto: it owns the Zigbee coordinator, so a bad release means the
