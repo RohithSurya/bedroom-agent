@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
 
   wyoming-piper:
-    image: rhasspy/wyoming-piper:2.5.4          # pinned. NOTE: 2.5.2 is current -- upgrade deliberately
+    image: rhasspy/wyoming-piper:2.5.5          # pinned. NOTE: 2.5.2 is current -- upgrade deliberately
     labels:
       - 'wud.tag.include=^\d+\.\d+\.\d+$$'
       - 'updater.policy=auto'
