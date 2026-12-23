@@ -57,3 +57,6 @@ infra/home-automation/matter-server/data/
 
 # Camera snapshots are personal: never commit them
 apps/bedroom-agent/data/*.jpg
+
+# Addresses and devices of this home, read by the router scripts
+infra/openwrt/private.env
