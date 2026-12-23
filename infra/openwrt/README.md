@@ -55,6 +55,22 @@ GL.iNet Flint 2 on vanilla OpenWrt 25.12.5, hostname `flint2`. Since
   commit system; /etc/init.d/log restart`. AdGuard's DNS query log is not
   syslog and is deliberately not shipped.
 
+## Private values
+
+Addresses, device MACs and the home domain are not in this repo: it is public.
+`cutover.sh`, `force-dns.sh`, `jellyfin-curfew`, `querylog-ship` and
+`wifi-curfew` read them from `/etc/homelab-private.env` and stop before
+changing anything if that file or a value is missing. Before installing a
+script from this repo on the router:
+
+```bash
+cp infra/openwrt/private.env.example infra/openwrt/private.env   # git ignores it; fill it in
+scp -O infra/openwrt/private.env root@<router-ip>:/etc/homelab-private.env
+ssh root@<router-ip> 'chmod 600 /etc/homelab-private.env; echo /etc/homelab-private.env >> /etc/sysupgrade.conf'
+```
+
+Scripts installed before 2026-12-23 still hold their values and keep working.
+
 ## Firmware requirement
 
 Needs **fw4/nftables (OpenWrt 22.03+)**. Verify with `fw4 -v` before starting.
