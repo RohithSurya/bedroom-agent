@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Bedroom-Agent** is a local-first embodied AI system for bedroom automation running on an NVIDIA Jetson Orin Nano (8GB). It combines a quantized LLM (Ministral 3B via llama.cpp), MQTT-based sensor integration, and a Home Assistant backend to enable voice-controlled and sensor-driven room automation — entirely offline.
+**Bedroom-Agent** is a local-first embodied AI system for bedroom automation running on an NVIDIA Jetson Orin Nano (8GB). It combines an LLM served by another machine on the home network (`LLM_BASE_URL` and `LLM_MODEL` in `.env`), MQTT-based sensor integration, and a Home Assistant backend to enable voice-controlled and sensor-driven room automation — entirely offline.
 
 ## Development Commands
 
@@ -97,14 +97,14 @@ MQTT (Zigbee2MQTT) → `MqttListener` → updates `belief` namespace in SQLite �
 | Service | Port |
 |---|---|
 | bedroom-agent (FastAPI) | 9000 |
-| llama.cpp (Ministral 3B) | 8081 |
+| LLM server (on another machine) | 8910 |
 | Home Assistant | 8123 |
 | HomeKit Bridge (Apple Home) | 21064 |
 | Mosquitto (MQTT) | 1883 |
 | Music Assistant (UI / streams / Sendspin) | 8095 / 8097 / 8927 |
 | sendspin-bt-bridge (UI / first speaker) | 8088 / 8928 |
 
-The LLM service is managed by systemd (`llm.service`) and configured in `llama-server-config/`.
+`llama-server-config/` is history: an earlier setup ran a small model on the Jetson itself (llama.cpp, port 8081). That service is switched off.
 
 ## Infra Layout
 
